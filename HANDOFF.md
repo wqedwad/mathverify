@@ -1,6 +1,7 @@
 # HANDOFF — mathverify (güncel durum)
 
-> **Son güncelleme: 25 Kasım 2026 (bulut)**, depo `wqedwad/mathverify` (**herkese açık**), dal `master`: **yayın sürümü** (DECISIONS §93–§94; kayıt
+> **Son güncelleme: 10 Aralık 2026 (bulut)**, dal `claude/mathverify-v20a-ve-f3f4` (taban `master` `588c930`; birleşmedi, kullanıcı onayı bekler;
+> içerik §2 ilk paragraf, DECISIONS §95). Aşağısı 25 Kasım hâlinin üstüne yazıldı. Depo `wqedwad/mathverify` (**herkese açık**), `master`: **yayın sürümü** (DECISIONS §93–§94; kayıt
 > `docs/BASVURU.md`). Geçmiş yayından önce yeniden yazıldı (kimlik bilgileri, gömülü arşivler, kişisel tanımlayıcılar çıkarıldı). İçerik: özel deponun
 > (`wqedwad/asd`) `master`ı `7dcc979` (PR #15; §89–§92) + yayın kaydı + İngilizce README + MIT lisansı, CI, güvenlik politikası ve katkı rehberi (§94).
 > Bu depoda `check.py --full` 24/24 (`45445f4`) ve CI yeşil. Belgelerdeki `45445f4` öncesi kısa commit kimlikleri **eski (özel) geçmişindir**; karşılıkları
@@ -22,7 +23,14 @@ Türkçe bir matematik sorusu ve bir AI'ın çözümüne **üç değerli** karar
 reddedici, Lean 4 + Mathlib), cevap anahtarı hatta girmez, LLM katmanları kararı yalnız daha temkinli yapar. İlkeler `CLAUDE.md`'de, mimari arşiv §2–§3 ve
 `docs/ARCHITECTURE.md`'de; D1–D6 (§1) sorulmaz. Giriş: `verifier.verify`, `pipeline.run_pipeline` (LLM'li), `scripts/verify_cli.py`; set 280 sentetik öğe.
 
-## 2. Durum (3 Kasım 2026; yayın sürümü 25 Kasım)
+## 2. Durum (3 Kasım 2026; yayın sürümü 25 Kasım; dal 10 Aralık)
+
+**10 Aralık dalı (`claude/mathverify-v20a-ve-f3f4`, DECISIONS §95).** V20 (a)'nın beş yanlış onayı ve kilometre taşı panelinin aynı sınıflarda bulduğu
+yenileri kapandı (süreksiz fonksiyonda ekstremum, kuşku sözcükleri, radyan/derece, tanım kümesi öneki, arg); süreklilik listeleri tek modülde
+(`src/mathverify/continuity.py`). Sembol kararı A (istem değişmez). F3/F4 ölçüm planı `docs/F3F4_OLCUM_PLANI.md`, çözücü ajan tasarımı
+`docs/COZUCU_AJAN_TASARIM.md` (ikisi de tasarım, koşmadı). `run_f3` artık sızıntıyı soru metniyle dışlıyor, süreç düzeyinde harcama defterinden
+sınırlıyor, ön kontrolden geçmeden ücretli koşmuyor. Panel: üç Fable incelemeci, üçü şartlı onay; şartların karşılandığı dar turda teyit edilecek.
+`fark.py` 558 çözümde tabana karşı karar değişimi 0. Bu kapta Lean yok: `--full` birleştirmeden önce Lean'li ortamda koşulmalı.
 
 **Yayın sürümü (24–25 Kasım, §93, `docs/BASVURU.md`).** Geçmiş yeniden yazıldı; anahtar değerleri, kişisel e-posta, yerel kullanıcı adı ve oturum kimliği bu
 geçmişte 0 eşleşme; kod dizinlerinde özel uçla fark 0. Tam takım yeniden yazılmış geçmişin ucunda (bulut, Python 3.14.6, Lean'li): **6045 passed /
@@ -66,9 +74,11 @@ eski** (18 Eylül, 218 öğenin 64'ü). F4 (kritik + meta-doğrulama): kod tamam
    klonu; etiket buluttan doğrulandı), `--plan` TAMAM (`08336f1`), PR #15 → `master` `7dcc979`. Sonraki birleştirmeler aynı yöntemle (§6).
 4. **Uzak dallar silindi** (kullanıcı kararı ve betiği, 3 Kasım): `master`a girmiş 16 dal, `claude/inspiring-franklin-l3cocz` ve `refs/arac/bulut-v1`;
    GitHub'da yalnız `master`, oturum dalı, `refs/arac/bulut-v2` ve 10 yedek etiketi kaldı (`git ls-remote`).
-5. **Kod dondurmadan önce sorulacak** (§4.4 madde 3): çözücü istemi IR sembollerinin anlamını versin mi (`tyt-say-*`).
-6. **Kod dondurma → F3 baştan, F4 ilk kez** (K1–K3; anahtar yenileme önkoşul değil, §64; Anthropic bakiyesi gerekir): önce kalibrasyon (`run_f3 --limit 10
-   --workers 3 --max-cost 5`), sonra tam koşu; aynı koşuda SS-OT-1 (çıkarıcının "esas argüman"ı `arg` mı `atan2` mı) ölçülür.
+5. **Sembol sorusu karara bağlandı** (10 Aralık, karar A, DECISIONS §95 madde 7): istem bu turda değişmez; K4'ün 4 haksız reddi ayrı sınıf.
+6. **F3/F4** (`docs/F3F4_OLCUM_PLANI.md`; harcama ve `master` birleştirmesi kullanıcı onayı bekler): panel şartlarının teyidi → aşama 0 duman
+   (≤ 1 $) → aşama 1 kalibrasyon (`run_f3 --sample 20 --seed 20261210 --workers 3 --max-cost 5 --tag f3_kalib`, ≤ 5 $) → rapor → aşama 2'den önce
+   kapsam etiketi dosyası, S2b üreteci ve mühürlü küme yazılır. Toplam tavan 60 $. Ön kontrol: `MATHVERIFY_ANTHROPIC_MODEL` açık ve fiyatlı, koşuya özel
+   `MATHVERIFY_LLM_CACHE_DIR`. Aynı koşuda SS-OT-1 (çıkarıcının "esas argüman"ı `arg` mı `atan2` mı) ölçülür.
 7. **YKS 2025–2026 matematik ölçümü:** birleştirmeden sonra, ayrı sohbette, abonelikle (DECISIONS §87).
 8. **V19'a dokunulmaz** (kullanıcı: "sonra çözeceğiz"). İsteğe bağlı: başka aileden çözücü (K4 e); önyükleyici 250 → 275 s (B1–B2); kapsama işleri (§4.2); eksik
    yedek etiketleri (PR #3, #4, #9, #10, #12–#14 öncesi, §6).
@@ -118,15 +128,11 @@ Doğru cevabı reddedenler: V11, V13, V20 (b). Yanlış onaylar: V1 (çözüm d�
   integral, `vars.constraints`'le sabitlenen parametre, tam sayı değişkende ve kısıt ucunda türev, gcd/n!'li kalkülüs, ters aralık değerleri; veri setinde 0.
 - **V20. A+ sonunda açık kalanlar** (§89–§92; kararlar `d4/saldiri/son/kararlar.txt` EK 1–11; envanter `d4/a_arti/envanter.json` 15 Ekim hâli: 115 açık kaydın her
   biri bir parçanın son turuna ya da `a_arti/kararlar_kalan.txt` A/B/C'ye düşer, C aşağıda; kayıt kayıt yeniden ölçülmedi). Kod düzeltmesi olmayanlar:
-  - **(a) Açık yanlış onaylar** (doğrulayıcının gerçekçi dediği yok). Gerçekçiliği belirsiz: **SS2-YO-1** (orta, tabanda da; EK 10): `certify_local_extremum`'un
-    birinci türev testi süreksiz (sgn, Heaviside, atan2) fonksiyonda yerel olmayan noktayı onaylıyor (x² + sgn x için local_min 0 CORRECT); **YO-T2-4** (düşük,
-    tabanda da): kuşku sözcükleri ('muhtemel', 'olası', 'mümkün', 'tahmin edilen') temizlenip değer CORRECT (`d1a1ee2` yalnız '5 muhtemeldir'
-    biçimini kapattı); **YO-T2-6** (düşük): 'radyan'/'rad' düzyazı sayılıp atılıyor ('30 radyan' düz 30'a CORRECT). (YO-K3, YO-K5 kalkülüs 2. turda
-    kapandı, §92.) Yapay ya da gerçekçi değil:
-    evaluate'te `Integral(...)` formu sertifikayı zarf denetimsiz alıyor (`equiv/forms.py`; yalnız ekilmiş sertifikayla); SS2-YO-2 (sanal kısım noktada
-    süreksizken [0, 2π) okuması bir yanın tamamında (−π, π]'ye çöküyor); YO-T2-5 (tanım kümesi önekli '∅' her görevde boş küme); D4C-T4-PI ve G2YO-6'nın kalanı
-    (örnekleyiciyi bilen kurgu fark, cosh + sinh arkasına gizlenen fark: Richardson, bilinen sınır). Gerçekçiliği sınıflanmadı: boş öncülde karmaşık çözümler
-    kesin hesaplanamayınca yanlış eq adımı unknown, çözüm CORRECT olabilir (EK 3 (iii); kaçırılan adım; çıkarım **[DOĞRULANMADI]**).
+  - **(a) Açık yanlış onaylar.** SS2-YO-1, YO-T2-4, YO-T2-6, SS2-YO-2, YO-T2-5 ve panelin aynı sınıflarda bulduğu yeniler 10 Aralık dalında kapandı
+    (DECISIONS §95 madde 1–5, 13; testler `tests/test_v20a_acik_onaylar.py`). Kalanlar: evaluate'te `Integral(...)` formu sertifikayı zarf denetimsiz
+    alıyor (`equiv/forms.py`; yalnız ekilmiş sertifikayla); D4C-T4-PI ve G2YO-6'nın kalanı (örnekleyiciyi bilen kurgu fark, cosh + sinh arkasına gizlenen
+    fark: Richardson, bilinen sınır); boş öncülde karmaşık çözümler kesin hesaplanamayınca yanlış eq adımı unknown, çözüm CORRECT olabilir (EK 3 (iii);
+    **[DOĞRULANMADI]**); zorla sandbox zaman aşımında 11 D öğesi boş bayraklı CORRECT (panel ölçüm F9; gözlenmedi).
   - **(b) Haksız retler.** T2-RK-5 (sınır kuralı trig/üstel eşitsizlikte tetiklenmiyor; doğru çözüm INCORRECT, tabanda da), SA-RK-7'nin kalanı (Δ < 0 sınır
     denklemi, dışarıdaki deneme noktası, tam sayı değişkende irrasyonel sınır), '1/2 saat' iddiası INCORRECT (birim sözcüğü asimetrisi), durum (case) dalında
     türetilen çelişki çürütülüyor, tek kök adımları T01/02/07/10/11/14 (eq anlamı, önceden var), sınır kümesinin tek noktasını yazan adım ('x = 2', küme {2, 3};
@@ -165,6 +171,9 @@ Doğru cevabı reddedenler: V11, V13, V20 (b). Yanlış onaylar: V1 (çözüm d�
 
 ### 4.3 Kredili ölçüm
 
+Plan ve kurallar 10 Aralık'tan beri `docs/F3F4_OLCUM_PLANI.md`'de (sızıntısız birincil örneklem 139 öğe / 44 soru / 62 olumsuz; soru düzeyinde
+analiz; "%1'in altında" bu setle erişilemez, bilinen sınır). K1–K3 tarihçedir.
+
 - **K1. F3 baştan koşulmalı.** 18 Eylül sayıları eski kodun ve yarım: IR kabulü 64/67 (`ayt-diz-008/-013/-018`'de Meta yargıcı puan döndürmedi), yeniden
   yapılandırılan 34 öğede 32/34, iki yanlış karar D'de yanlış onay (`ayt-ana-017`, `-019`); `reports/f3_report.md` eski raporlayıcıdan; kalan ~154 öğe ~10 $.
 - **K2. F4 ilk kez** (L6 açık; ~15–25 $): D tespiti, doğru çözümde yanlış suçlama, sertifikanın iptal ettiği kritik rapor (V1); eleştirmen §63 D'ye göre.
@@ -179,9 +188,9 @@ Doğru cevabı reddedenler: V11, V13, V20 (b). Yanlış onaylar: V1 (çözüm d�
 Verilmiş kararlar: depo bir başvuru için herkese açılır (24 Kasım, §93; 8 Ekim'in "açılmayacak" kararının yerine); A+ (15 Ekim, §89); durma kuralı (22 Ekim, §92); PR #15 ile birleştirme (3 Kasım). Açık sorular:
 
 1. Yedek etiketleri ve yerel bundle'lar ne zaman silinebilir (sormadan silinmez, §6)? (Uzak dallar ve `refs/arac/bulut-v1` 3 Kasım'da silindi.)
-2. Anthropic bakiyesi ne zaman, ne kadar (F3 ~10 $, F4 ~15–25 $; kod dondurulunca)? Anahtar yenileme F3/F4 için gerekmiyor (§64).
-3. Çözücü istemi IR sembollerinin anlamını (öncülleri) versin mi (`tyt-say-*`; istem değişirse 280 öğe yeniden ücretli, ölçülen şey değişir)? **Ertelendi**
-   (28 Eylül; kod dondurmadan önce sorulur). Etki: yalnız haksız red (86 sorudan 1). Yanlış onay direnci için hangi çözücü?
+2. F3/F4 harcaması: plan aşamalı, toplam tavan 60 $ (`docs/F3F4_OLCUM_PLANI.md` §4); ilk istenen onay aşama 0–1 (≤ 6 $). 10 Aralık dalının `master`a
+   birleştirilmesi de onay bekler.
+3. **Cevaplandı (10 Aralık, karar A, §95 madde 7):** istem bu turda sembol anlamı vermez. Açık kalan: yanlış onay direnci için hangi çözücü (S2a)?
 4. Lisans MIT (ajanın seçimi, kullanıcı "ekle" dedi; §94): başka lisans istenir mi? CI Lean'siz test takımını koşar; Lean'li CI istenir mi (~10 GB araç)?
 5. Sınırlar: `tyt-prob-018` kuralı F4'ten sonra daraltılsın mı (V1)? Çözücü sembolü adımları sınır mı, sembol tanımı mı (V2)? Çekimserlik yeter mi (V3)?
 6. Başka sağlayıcıyla (GPT/Gemini, `set_client_override`) ölçüm istenir mi?
