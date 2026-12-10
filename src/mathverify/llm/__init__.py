@@ -26,7 +26,7 @@ __all__ = ["LLMResponse", "LLMClient", "LLMError", "LLMFatalError", "LLMCreditEr
            "PRICING", "cost_usd", "LLMCache", "CacheMiss", "default_cache", "load_env", "get_client",
            "other_family", "available_families", "FAMILIES", "ROLE_FAMILY", "JUDGE_ROLES",
            "client_for_role", "judge_families", "llm_versions",
-           "set_client_override", "clear_client_overrides"]
+           "set_client_override", "clear_client_overrides", "client_override"]
 
 FAMILIES = ("anthropic", "meta")
 # Which family serves which fixed role (docs/LLM_LAYERS.md). Roles whose family depends on the
@@ -52,6 +52,12 @@ def set_client_override(family: str, client: Any) -> None:
 
 def clear_client_overrides() -> None:
     _OVERRIDES.clear()
+
+
+def client_override(family: str) -> Any:
+    """The client `set_client_override` pinned for `family`, or None. A harness reads it before a run to tell a
+    scripted client (no API) from a provider client that may spend."""
+    return _OVERRIDES.get(family)
 
 
 def load_env() -> None:

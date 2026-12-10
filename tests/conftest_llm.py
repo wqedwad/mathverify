@@ -20,6 +20,8 @@ class ScriptedClient:
     list of payloads (one per successive call) or a callable(system, user, n) -> payload.
     A payload of None means "reply with no parseable JSON"; an LLMError instance is raised."""
 
+    scripted = True  # reaches no API: harness preflight lets it by (harness/preflight.py, provider_client)
+
     def __init__(self, family: str, script: dict[str, Any], model: str | None = None):
         self.family = self.provider = family
         self.model = model or f"scripted-{family}"

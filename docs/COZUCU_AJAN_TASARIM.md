@@ -102,7 +102,8 @@ bölümüne girer ve çözümde kanıt yerine kullanılamaz.
 commit'i, kaynak soru, ilk kullanım tarihi, kullanım ve başarı sayacı, kaynak (varsa birincil kaynak ve sayfa).
 
 **Geri çağırma.** Yeni sorunun IR özellikleriyle (görev türü, fonksiyon aileleri, değişken türleri) eşleşen kayıtlar
-çözücüye "bilinen doğrulanmış sonuçlar" olarak verilir. Pólya'nın "aynı bilinmeyenli bir problem biliyor musun?" sorusunun
+çözücüye "denenebilecek yöntem" ipucu olarak verilir; öncül değildir, kapı kayıttaki sonucu her çözümde
+yeniden doğrular (§11, D6). **Düzeltme (10 Aralık):** eski metin "bilinen doğrulanmış sonuçlar" diyordu; D6 ile çelişiyordu. Pólya'nın "aynı bilinmeyenli bir problem biliyor musun?" sorusunun
 makine karşılığı budur.
 
 **Çürüme ve yeniden doğrulama.** Doğrulayıcı değiştiğinde (yeni commit) kütüphanenin tamamı yeniden doğrulanır; kararı
@@ -121,7 +122,7 @@ Her kart: **kaynak + kısa alıntı → tetik (IR'dan okunabilen koşul) → eyl
 |---|---|---|---|---|
 | S1 | Pólya, *How to Solve It* | Bilinmeyen ne? Veri ne? Koşul ne? | her soru | IR'ı çözümden önce kendi cümleleriyle yeniden yazdır; IR ile çelişirse dur |
 | S2 | Pólya | Şekil çiz, uygun gösterim seç | geometri, analitik geometri | koordinat/vektör gösterimi seçimini ilk adım yaptır |
-| S3 | Pólya | Aynı bilinmeyenli bir problem biliyor musun? | kütüphanede eşleşen kayıt | doğrulanmış kaydı (§3) çözüme girdi yap |
+| S3 | Pólya | Aynı bilinmeyenli bir problem biliyor musun? | kütüphanede eşleşen kayıt | kaydı (§3) çözücüye "denenebilecek yöntem" ipucu olarak ver; öncül değil (D6) |
 | S4 | Pólya | Yardımcı problem: daha genel, daha özel, benzer | parametreli ya da genel n | önce n = 1, 2, 3 özel durumlarını çözdür, sonra genelle |
 | S5 | Pólya | Koşulun bir kısmını bırak | çok koşullu sistemler | gevşetilmiş problemi çöz, sonra bırakılan koşulu uygula |
 | S6 | Pólya | Bütün verileri kullandın mı? | her aday | kullanılmayan veri varsa adayı "şüpheli" işaretle |
@@ -283,10 +284,13 @@ Hepsi **[tasarım, denenmedi]**.
   yalnız çürütülen adımın kimliği ve karşı örnek gider; (ii) yanlış onay ölçütü uyarlanırdır: soru başına bütün denemeler
   içinde herhangi biri yanlış cevaba CORRECT aldıysa soru yanlış onaylıdır; (iii) deneme sayısı (N) raporda her oranın
   yanında durur.
-- **D2, IR donar.** IR çıkarımından sonra IR'ın özeti (hash) kayda yazılır; döngü boyunca değişmez. Biçimselleştirme
+- **D2, IR donar.** IR çıkarımından sonra IR'ın özeti (hash) kayda yazılır; döngü boyunca değişmez. Özet, IR'ın
+  kanonik serileştirmesinin SHA-256'sıdır: `json.dumps(ir, sort_keys=True, ensure_ascii=False, separators=(",", ":"))`,
+  UTF-8; sayılar metin olarak (SymPy `srepr`) tutulur ki kayan nokta biçimi özeti değiştirmesin. Biçimselleştirme
   hatası teşhisinde en çok bir yeniden çıkarım yapılır ve kayıt `ir_revised` bayrağı taşır. Bayraklı sorular ayrı sayılır.
 - **D3, denetçi tek bir görünümden okur.** Denetçinin gördüğü metin `redacted_view(candidate)` adlı tek işlevden geçer
-  (bugün aynı işi `critic/critique.py` içindeki `_steps_text` ve `_sanitize` yapıyor; ikisi bu işlevde birleşir). Testi:
+  (bugün bu iş dağınık: `critic/critique.py` içindeki `_steps_text`, `resolve/cross_family.py` içindeki `_sanitize`;
+  ikisi bu işlevde birleşir). Testi:
   düz metin gerekçe hiçbir denetçi isteminde görünmez.
 - **D4, aile ayrımı kodda doğrulanır.** Çözücü ve denetçi aynı aileden seçilirse koşu başlamaz (bugünkü L4 kuralının döngüye
   taşınması).
@@ -304,3 +308,8 @@ Hepsi **[tasarım, denenmedi]**.
 - **D9, model kilidi.** İzin verilen modeller tek bir listede (`ALLOWED_MODELS`; Haiku yok). Hizmet veren model istenenden
   farklıysa kayıt bayraklanır ve önbelleğe yazılmaz; ücretli koşu ön kontrolden geçmeden başlamaz. Bu maddenin F3 kısmı
   10 Aralık'ta kodlandı (`llm/base.py`: `SpendLedger`, `cacheable`; `harness/run_f3.py`: `_preflight`).
+  **Düzeltme (10 Aralık, ikinci teyit turu):** listenin adı `MEASUREMENT_MODELS`'tir ve tek yeri `llm/base.py`'dir
+  (`ALLOWED_MODELS` adı hiç kodlanmadı). Ön kontrol iki ücretli düzeneğin ortak modülündedir (`harness/preflight.py`):
+  `run_f3` ve aşama 4'ün harcadığı `run_solver` aynı denetimleri koşar; sabitlenmiş (override) bir sağlayıcı
+  istemcisinin modeli de denetlenir. Tarihli kimlik (`claude-opus-5-5-20261201` gibi) fiyat ve önbellek için takma
+  ada indirgenir (`canonical_model`); aynı takma adın iki farklı tarihli sürümü aynı sayılır, bu bilinen bir sınırdır.

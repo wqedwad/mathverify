@@ -3,6 +3,7 @@ labelled against the key only in the harness. Offline: the solver family is a sc
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -324,3 +325,47 @@ def test_a_braced_constant_is_dropped_even_without_the_tasks_variable():
     ir = {"task": {"kind": "antiderivative", "params": {"integrand": "log(x)"}}, "vars": [{"name": "x"}], "givens": []}
     sol = {"claimed_answer": {"kind": "value", "payload": "{x*log(x) - x + C}"}, "steps": []}
     assert run_solver.answer_label(ir, sol, "x*log(x) - x + C", "expression")[0] == "right"
+
+
+# --- Preflight (architecture confirmation round: stage 4 spends through this harness) ---
+
+def test_run_solver_refuses_an_existing_tag_and_a_haiku_pinned_client(tmp_path, monkeypatch):
+    import mathverify.llm as llm
+    from harness import preflight
+    (tmp_path / "solver_meta_progress.jsonl").write_text("{}\n")
+    args = SimpleNamespace(out=str(tmp_path), overwrite=False, resume_cache=False, max_cost=1.0, family="meta")
+    assert any("--tag" in p for p in run_solver._preflight(args, "solver_meta"))
+    args.overwrite = True
+    # A provider client (its class lives in mathverify.llm.*) pinned on a Haiku model is refused even though no
+    # environment variable names a model; a scripted client from the test-suite is not a provider and is let by.
+    # Any pinned client that does not declare itself scripted counts as a provider, a wrapper included.
+    provider = type("Wrapper", (), {"__module__": "somewhere.else", "model": "claude-haiku-4-5"})()
+    monkeypatch.setenv("MATHVERIFY_LLM_CACHE", "auto")
+    monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", str(tmp_path / "own_cache"))
+    llm.set_client_override("meta", provider)
+    try:
+        assert any("Haiku" in p for p in run_solver._preflight(args, "solver_meta"))
+        provider.model = "muse-spark-1.3"
+        assert run_solver._preflight(args, "solver_meta") == []
+        provider.model = "claude-opus-4-8"
+        assert any("MEASUREMENT_MODELS" in p for p in run_solver._preflight(args, "solver_meta"))
+        llm.set_client_override("meta", ScriptedClient("meta", {}))
+        assert preflight.provider_client("meta")[1] is False
+        assert run_solver._preflight(args, "solver_meta") == []
+    finally:
+        llm.clear_client_overrides()
+
+
+def test_run_f3_checks_a_pinned_provider_client_too(tmp_path, monkeypatch):
+    import mathverify.llm as llm
+    from harness import run_f3
+    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic"])
+    monkeypatch.setenv("MATHVERIFY_ANTHROPIC_MODEL", "claude-opus-5-5")
+    monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", str(tmp_path / "own_cache"))
+    args = SimpleNamespace(max_cost=5.0, out=str(tmp_path), tag="t", overwrite=False, resume_cache=False)
+    assert run_f3._preflight(args, paid=True) == []
+    llm.set_client_override("anthropic", type("Pinned", (), {"model": "claude-haiku-4-5"})())
+    try:
+        assert any("Haiku" in p for p in run_f3._preflight(args, paid=True))
+    finally:
+        llm.clear_client_overrides()

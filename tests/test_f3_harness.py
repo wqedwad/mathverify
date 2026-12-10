@@ -57,7 +57,7 @@ def test_stratified_sample_is_seeded_and_sees_every_cell(items):
 
 
 def _args(tmp_path, **kw):
-    base = dict(max_cost=5.0, out=str(tmp_path), tag="t", overwrite=False)
+    base = dict(max_cost=5.0, out=str(tmp_path), tag="t", overwrite=False, resume_cache=False)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -166,3 +166,98 @@ def test_a_fatal_record_stops_the_run():
     args = SimpleNamespace(stop=threading.Event(), lock=threading.Lock(), ledger_start=0.0, max_cost=100.0)
     run_f3._account(args, {"fatal": "credit"})
     assert args.stop.is_set()
+
+
+# --- confirmation round of 10 Dec 2026 (measurement defects 1-5, 7; panel F3, F8; architecture F9) ---
+
+@pytest.mark.parametrize("mode, spends", [(None, True), ("auto", True), ("off", True), ("replay", False),
+                                          ("REPLAY", False)])
+def test_any_mode_but_replay_may_spend(monkeypatch, mode, spends):
+    """A key in the environment is not the test: the SDK also signs in from a profile on disk."""
+    if mode is None:
+        monkeypatch.delenv("MATHVERIFY_LLM_CACHE", raising=False)
+    else:
+        monkeypatch.setenv("MATHVERIFY_LLM_CACHE", mode)
+    assert run_f3._may_spend() is spends
+
+
+def test_preflight_names_the_anthropic_model_even_without_a_key(tmp_path, monkeypatch):
+    import mathverify.llm as llm
+    monkeypatch.setattr(llm, "available_families", lambda: [])
+    monkeypatch.delenv("MATHVERIFY_ANTHROPIC_MODEL", raising=False)
+    monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", str(tmp_path / "cache"))
+    problems = run_f3._preflight(_args(tmp_path), paid=True)
+    assert any("MATHVERIFY_ANTHROPIC_MODEL is not set" in p for p in problems), problems
+
+
+def test_measurement_models_hold_no_haiku_and_refuse_an_unlisted_priced_model(tmp_path, anthropic_only, monkeypatch):
+    from mathverify.llm.base import MEASUREMENT_MODELS, PRICING
+    assert not any("haiku" in m for m in MEASUREMENT_MODELS)
+    assert MEASUREMENT_MODELS <= set(PRICING)
+    monkeypatch.setenv("MATHVERIFY_ANTHROPIC_MODEL", "claude-opus-4-8")      # priced, not listed
+    assert any("MEASUREMENT_MODELS" in p for p in run_f3._preflight(_args(tmp_path), paid=True))
+
+
+def test_preflight_refuses_the_shared_cache_and_a_used_one(tmp_path, anthropic_only, monkeypatch):
+    monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", str(ROOT / "llm_cache"))
+    assert any("shared llm_cache" in p for p in run_f3._preflight(_args(tmp_path), paid=True))
+    used = tmp_path / "cache"
+    used.mkdir()
+    (used / "x.json").write_text("{}")
+    monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", str(used))
+    assert any("not empty" in p for p in run_f3._preflight(_args(tmp_path), paid=True))
+    # Overwriting a tag does not open a used cache: the two guards are separate (measurement confirmation 2).
+    assert any("not empty" in p for p in run_f3._preflight(_args(tmp_path, overwrite=True), paid=True))
+    assert run_f3._preflight(_args(tmp_path, resume_cache=True), paid=True) == []
+
+
+def test_tag_protection_holds_for_an_offline_run_too(tmp_path):
+    (tmp_path / "t_progress.jsonl").write_text("{}\n")
+    assert any("--tag" in p for p in run_f3._preflight(_args(tmp_path, max_cost=None), paid=False))
+
+
+def test_question_level_counts_questions_and_leaves_non_measurements_out():
+    def rec(q, ok, verdict, flags=(), ir_reason=None):
+        return {"labels": {"id": f"{q}-{verdict}-{ok}", "solution_is_correct": ok}, "question_key": q,
+                "verdict": verdict, "flags": list(flags), "ir_reason": ir_reason}
+    # The shape the pipeline really writes for an extraction that failed on the API (pipeline.py, ir_extract.py).
+    api_down = dict(flags=["ir_unavailable", "ir_reason:llm_error: APITimeoutError"],
+                    ir_reason="llm_error: APITimeoutError")
+    recs = [rec("q1", False, "CORRECT"), rec("q1", False, "INCORRECT"),      # q1 falsely approved once
+            rec("q2", False, "UNKNOWN"), rec("q2", True, "CORRECT"),
+            rec("q3", False, "UNKNOWN", **api_down),                          # not a measurement
+            rec("q4", False, "UNKNOWN", ["harness_exception"]),               # not a measurement
+            rec("q5", False, "CORRECT", **api_down)]                          # a verdict: counted
+    ql = run_f3.question_level(recs)
+    assert ql == {"excluded_not_measured": 2, "negative_items": 4, "false_approved_items": 2,
+                  "negative_questions": 3, "false_approved_questions": 2}
+
+
+def test_a_stopped_run_writes_every_paid_record_and_marks_the_report(tmp_path, monkeypatch):
+    """End to end on a fake item runner: the cap stops the run, records are on disk, the report says partial."""
+    import json as _json
+    from mathverify.llm import base
+    led = SpendLedger()
+    monkeypatch.setattr(base, "LEDGER", led)
+    monkeypatch.setenv("MATHVERIFY_LLM_CACHE", "auto")
+    monkeypatch.setenv("MATHVERIFY_ANTHROPIC_MODEL", "claude-opus-5-5")
+    monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", str(tmp_path / "cache"))
+    import mathverify.llm as llm
+    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic"])
+
+    def fake(it, args):
+        led.add(_resp(cost=0.6), "claude-opus-5-5")
+        _, _, labels = run_f3.split_for_verifier(it)
+        return {"labels": labels, "question_key": run_f3._question_key(it.get("question_tr")),
+                "verdict": "UNKNOWN", "flags": [], "cost_usd": 0.6, "calls": 1, "ms": 1}
+    monkeypatch.setattr(run_f3, "_run_item", fake)
+    s = run_f3.main(["--out", str(tmp_path), "--tag", "t", "--sample", "8", "--seed", "1", "--workers", "1",
+                     "--max-cost", "1.0", "--no-l4", "--no-l5", "--no-l6"])
+    assert s["aborted"].startswith("spend cap reached")
+    assert s["planned"] == 8 and s["skipped"] >= 1 and s["skipped"] + 2 <= 8
+    lines = (tmp_path / "t_progress.jsonl").read_text().splitlines()
+    assert len(lines) == 8 - s["skipped"]
+    assert all("labels" in _json.loads(x) for x in lines)
+    md = (tmp_path / "t_report.md").read_text()
+    assert "KISMİ SONUÇ" in md and "atlandı" in md
+    assert s["served_mismatches"] == 0 and s["question_level"]["excluded_not_measured"] == 0

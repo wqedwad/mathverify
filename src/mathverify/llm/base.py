@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 __all__ = ["LLMResponse", "LLMClient", "LLMError", "LLMFatalError", "LLMCreditError", "LLMAuthError",
-           "extract_json", "PRICING", "cost_usd", "SpendLedger", "LEDGER", "cacheable"]
+           "extract_json", "PRICING", "cost_usd", "SpendLedger", "LEDGER", "cacheable", "canonical_model",
+           "same_model", "MEASUREMENT_MODELS"]
 
 
 class LLMError(RuntimeError):
@@ -90,6 +91,33 @@ PRICING: dict[str, tuple[float, float]] = {
     "muse-spark-1.2-contributor": (0.10, 0.20),
 }
 
+# The models a paid measurement may name (DECISIONS §95, design D9): one list, read by every harness that spends
+# (`harness/preflight.py`). Haiku models are not used in this project's measurements; a model outside this list
+# stops the run before its first call.
+MEASUREMENT_MODELS = frozenset({"claude-fable-5-2", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
+                                "muse-spark-1.3"})
+assert not any("haiku" in m for m in MEASUREMENT_MODELS)
+assert MEASUREMENT_MODELS <= set(PRICING)
+
+
+_DATED = re.compile(r"^(?P<base>.+)-20\d{6}$")
+
+
+def canonical_model(model: str) -> str:
+    """The model's id as `PRICING` names it: a dated snapshot id the API may report for an alias
+    ('claude-opus-5-5-20260401' for 'claude-opus-5-5') maps to its alias when the alias is priced.
+    Without this a dated id would be charged at the highest rate and never cached (architecture
+    confirmation of 10 Dec 2026)."""
+    if model in PRICING:
+        return model
+    m = _DATED.match(model or "")
+    return m.group("base") if m and m.group("base") in PRICING else model
+
+
+def same_model(served: str, requested: str) -> bool:
+    """Did the provider serve the model that was requested (a dated id of the same alias counts)?"""
+    return canonical_model(served) == canonical_model(requested)
+
 
 def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
     """Cost of one call in USD.
@@ -97,7 +125,7 @@ def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
     A model missing from `PRICING` is charged at the highest input and output rates in the table,
     so a spending cap (`--max-cost`) stops early rather than never (fail-closed). Until 2026-12-10
     an unknown model cost 0 and silently switched the cap off (DECISIONS §95)."""
-    pin, pout = PRICING.get(model) or (max(v[0] for v in PRICING.values()),
+    pin, pout = PRICING.get(canonical_model(model)) or (max(v[0] for v in PRICING.values()),
                                        max(v[1] for v in PRICING.values()))
     return (input_tokens * pin + output_tokens * pout) / 1_000_000
 
@@ -150,7 +178,7 @@ class SpendLedger:
                 return
             self._fresh += resp.cost_usd
             self._served[resp.model] += 1
-            if requested_model is not None and resp.model != requested_model:
+            if requested_model is not None and not same_model(resp.model, requested_model):
                 self._mismatch += 1
 
     def fresh_usd(self) -> float:
@@ -189,5 +217,5 @@ def cacheable(resp: "LLMResponse", requested_model: str) -> bool:
     """May this fresh response be written to the cache? No when it was refused, cut off, or served
     by another model than the one requested (e.g. a server-side refusal fallback): the cache key
     names the requested model, so a later run would silently replay another model's answer."""
-    return resp.stop_reason not in _UNCACHEABLE_STOPS and resp.model == requested_model
+    return resp.stop_reason not in _UNCACHEABLE_STOPS and same_model(resp.model, requested_model)
 

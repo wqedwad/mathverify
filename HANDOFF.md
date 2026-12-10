@@ -29,7 +29,8 @@ reddedici, Lean 4 + Mathlib), cevap anahtarı hatta girmez, LLM katmanları kara
 yenileri kapandı (süreksiz fonksiyonda ekstremum, kuşku sözcükleri, radyan/derece, tanım kümesi öneki, arg); süreklilik listeleri tek modülde
 (`src/mathverify/continuity.py`). Sembol kararı A (istem değişmez). F3/F4 ölçüm planı `docs/F3F4_OLCUM_PLANI.md`, çözücü ajan tasarımı
 `docs/COZUCU_AJAN_TASARIM.md` (ikisi de tasarım, koşmadı). `run_f3` artık sızıntıyı soru metniyle dışlıyor, süreç düzeyinde harcama defterinden
-sınırlıyor, ön kontrolden geçmeden ücretli koşmuyor. Panel: üç Fable incelemeci, üçü şartlı onay; şartların karşılandığı dar turda teyit edilecek.
+sınırlıyor, ön kontrolden geçmeden ücretli koşmuyor. Panel: üç Fable incelemeci, üçü şartlı onay; iki dar teyit turundan sonra üçü de şartları karşılandı saydı,
+aşama 0–1 harcamasına ve `master` birleştirmesine evet (DECISIONS §95 madde 14; aşama 2'den önce kapanacak ölçüm maddeleri orada).
 `fark.py` 558 çözümde tabana karşı karar değişimi 0. Bu kapta Lean yok: `--full` birleştirmeden önce Lean'li ortamda koşulmalı.
 
 **Yayın sürümü (24–25 Kasım, §93, `docs/BASVURU.md`).** Geçmiş yeniden yazıldı; anahtar değerleri, kişisel e-posta, yerel kullanıcı adı ve oturum kimliği bu

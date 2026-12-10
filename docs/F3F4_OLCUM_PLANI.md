@@ -61,6 +61,10 @@ hataları aynı dağılımdan değildir, ikisi ayrı raporlanır ve **birleştir
    `MATHVERIFY_LLM_CACHE_DIR`'ını kullanır: eski bir koşunun önbellekteki cevabı yeni ölçüme karışmaz. Önbellekten tekrar
    edilen çağrı harcama defterine yazılmaz, ayrı sayılır; reddedilen ya da `max_tokens` ile kesilen cevap önbelleğe girmez;
    hizmet veren model istenen modelden farklıysa kayıt bayraklanır ve önbelleğe girmez (panel F11, mimari F9).
+   **Bilinen sınır (teyit turu):** defter yalnız istemcinin gördüğü son cevabı sayar; SDK'nın kendi içindeki yeniden
+   denemeleri ve Meta istemcisinin yarım kalan akışı yeniden istemesi deftere girmez. Bu yüzden her aşamanın sonunda
+   sağlayıcı konsolundaki gerçek harcama defterle karşılaştırılır ve fark rapora yazılır; tavan bu farkı payı kadar
+   düşük tutulur (aşama tavanları §4'te).
 4. **Bakiye ve hata oranı ön kontrolü.** 18 Eylül koşusunda 218 öğenin 151'i `anthropic API error 400` ile düştü (büyük
    olasılıkla bakiye; **[DOĞRULANMADI]**). Bu yüzden önce 1 öğelik duman koşusu, sonra kalibrasyon; kalibrasyonda API
    hatası > %5 ise tam koşu başlamaz.
@@ -79,9 +83,15 @@ aynı IR'ı kullanır (**[DOĞRULANMADI]**: çıkarım isteğinin çözümden ba
 edilecek).
 
 **Payda kuralı (panel F8).** `llm_error`, `harness_exception` ve `llm_fatal` bayraklı öğe ölçüm değildir: paydadan çıkar,
-sayısı ayrıca raporlanır. Bu kayıp için ek olumsuz hedefi 330'dur.
+sayısı ayrıca raporlanır. Kayıp her dağılımda (S1, S2a, S2b) kendi paydasında yazılır.
+**Düzeltme (10 Aralık, teyit turu):** bu paragrafın eski son cümlesi "Bu kayıp için ek olumsuz hedefi 330'dur"
+idi; 330 farklı dağılımların olumsuzlarını tek paydada toplamaya dayanıyordu, bu da §1'deki havuzlamama kuralıyla
+çelişir. Hedef artık yalnız S2b mühürlü kümesi için, o kümenin kendi paydasında tanımlıdır (aşağıda).
 
-**S2. Ek olumsuzlar (en az 173, hedef 200; toplam ≥ 299).** İki kaynak, ayrı raporlanır:
+**S2. Ek olumsuzlar.** İki kaynak, ayrı raporlanır ve S1 ile havuzlanmaz. Sayısal hedef yalnız S2b mühürlü
+kümesindedir: kayıp düşüldükten sonra **≥ 299 değerlendirilebilir bozma** (0 yanlış onayda %95 üst sınır ≤ %1, yalnız
+o dağılım için). **Düzeltme (10 Aralık, teyit turu):** eski başlık "en az 173, hedef 200; toplam ≥ 299" idi; "toplam"
+S1'in 126 olumsuzunu S2 ile toplamayı ima ediyordu, bu havuzlama §1'e aykırıdır ve kaldırıldı. İki kaynak:
 - **S2a, gerçek çözücü hataları.** K4'te Muse Spark 1.3 hiç yanlış cevap vermedi, yani gerçek hatalara karşı direnç
   ölçülmedi (HANDOFF K4 e). Hata üretmeye yatkın yapılandırma: aynı sorular, düşük çaba (`--effort low`) ve başka aile
   (Anthropic). Yanlış cevaplar cevap anahtarıyla harness'te etiketlenir (D2: anahtar doğrulama yoluna girmez). Kaç yanlış
@@ -106,7 +116,7 @@ Fiyatlar: Opus 5.5 $4 / $20, Opus 5 $5 / $25, Fable 5.2 $8 / $40 (milyon token; 
 | Aşama | Komut (özet) | Sınır (`--max-cost`) | Tahmin | Durdurma |
 |---|---|---|---|---|
 | 0. Duman | `run_f3 --limit 1 --workers 1 --tag f3_duman` | 1 $ | < 0,5 $ | hata → dur |
-| 1. Kalibrasyon | `run_f3 --sample 20 --seed 20261210 --workers 3 --tag f3_kalib` | 5 $ | 2–6 $ | API hatası > %5 ya da öğe başı maliyet > 0,30 $ → dur, rapor |
+| 1. Kalibrasyon | `run_f3 --sample 20 --seed 20261210 --workers 3 --pathb --no-l6 --tag f3_kalib` | 5 $ | 2–6 $ | API hatası > %5 ya da öğe başı maliyet > 0,30 $ → dur, rapor |
 | 2. F3 tam (S1) | `run_f3 --workers 6 --pathb --no-l6 --tag f3_tam` | 20 $ | 15–30 $ **[çıkarım]** | §5 |
 | 3. F4 (S1, L6 açık) | `run_f3 --solver-family <sabit değer> --tag f4` | 20 $ | 15–25 $ (HANDOFF K2) | §5 |
 | 4. Ek olumsuzlar (S2a + S2b) | `run_solver --effort low` + F3 hattı | 14 $ | 8–20 $ **[çıkarım]** | §5 |

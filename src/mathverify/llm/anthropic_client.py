@@ -14,7 +14,7 @@ import os
 import time
 from typing import Any
 
-from .base import LEDGER, cacheable, LLMResponse, LLMError, LLMCreditError, LLMAuthError, extract_json, cost_usd
+from .base import LEDGER, cacheable, same_model, LLMResponse, LLMError, LLMCreditError, LLMAuthError, extract_json, cost_usd
 from .cache import LLMCache, default_cache
 
 __all__ = ["AnthropicClient", "DEFAULT_BASE_URL", "resolve_base_url"]
@@ -142,7 +142,7 @@ class AnthropicClient:
                            meta={"effort": effort, "tag": tag, "cache_read": cache_read, "cache_write": cache_write,
                                  "stop_details": (msg.stop_details.model_dump() if getattr(msg, "stop_details", None) else None)})
         LEDGER.add(resp, self.model)
-        if resp.model != self.model:
+        if not same_model(resp.model, self.model):
             resp.meta["served_model_mismatch"] = True
         if cacheable(resp, self.model):
             self.cache.put(key, {"provider": self.provider, "model": self.model, "tag": tag, "request": req,

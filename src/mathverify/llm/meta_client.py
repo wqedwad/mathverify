@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from .base import LEDGER, cacheable, LLMResponse, LLMError, LLMCreditError, LLMAuthError, extract_json, cost_usd
+from .base import LEDGER, cacheable, same_model, LLMResponse, LLMError, LLMCreditError, LLMAuthError, extract_json, cost_usd
 from .cache import LLMCache, default_cache
 
 __all__ = ["MetaClient"]
@@ -185,7 +185,7 @@ class MetaClient:
                            cached=False, stop_reason=stop, request_id=(payload or {}).get("id"),
                            meta={"effort": effort, "tag": tag, "streamed": stream})
         LEDGER.add(resp, self.model)
-        if resp.model != self.model:
+        if not same_model(resp.model, self.model):
             resp.meta["served_model_mismatch"] = True
         if cacheable(resp, self.model):
             self.cache.put(key, {"provider": self.provider, "model": self.model, "tag": tag,

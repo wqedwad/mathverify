@@ -247,8 +247,11 @@ def _one_side(expr, var, point, d, timeout) -> tuple[str, Any, dict[str, Any]]:
 
 
 
-# the classification of a one-sided limit, for the other certificates (extremum's jump test, SS2-YO-1)
-one_sided_limit = _one_side
+def one_sided_limit(*args, **kwargs):
+    """The classification of a one-sided limit, for the other certificates (extremum's jump test, SS2-YO-1): the
+    same call and result as the private `_one_side`, kept public so `certify/extremum.py` does not import a private
+    name. Its result is read there only through `continuity.py`'s jump test."""
+    return _one_side(*args, **kwargs)
 
 def classify_limit(expr, var, point, side: str | None = None, timeout: float = 8.0,
                    conds=None) -> dict[str, Any]:

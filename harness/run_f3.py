@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import random
 import re
 import sys
@@ -45,6 +44,7 @@ sys.path.insert(0, str(ROOT))
 
 from harness.loader import load_items, split_for_verifier  # noqa: E402
 from harness.metrics import summarize, fmt  # noqa: E402
+from harness import preflight  # noqa: E402
 
 
 def _expected_ok(labels, verdict):
@@ -100,33 +100,53 @@ def stratified_sample(items, n: int, seed: int):
     return out
 
 
+def _may_spend() -> bool:
+    return preflight.may_spend()
+
+
 def _preflight(args, paid: bool) -> list[str]:
-    """What stops a paid run before its first call (an empty list: none). Off when no API key is set: nothing can
-    be spent then."""
+    """What stops a run before its first call (an empty list: none; `harness/preflight.py`). The tag check holds
+    for every run, so an offline rerun cannot wipe a paid run's progress file; the rest holds when the run may
+    spend. Anthropic is checked even without a key in the environment (profile sign-in)."""
+    problems = preflight.check_tag(Path(args.out), args.tag, args.overwrite)
     if not paid:
-        return []
-    from mathverify.llm.base import PRICING
+        return problems
     from mathverify.llm import available_families
-    problems = []
-    if args.max_cost is None or args.max_cost <= 0:
-        problems.append("--max-cost USD is required for a paid run")
-    for fam, env in (("anthropic", "MATHVERIFY_ANTHROPIC_MODEL"), ("meta", "MATHVERIFY_META_MODEL")):
-        if fam not in available_families():
-            continue
-        m = (os.environ.get(env) or "").strip()
-        if not m:
-            problems.append(f"{env} is not set: the model must be named, not taken from a default")
-        elif "haiku" in m.lower():
-            problems.append(f"{env}={m}: Haiku models are not used in this project's measurements")
-        elif m not in PRICING:
-            problems.append(f"{env}={m} has no price in llm.base.PRICING: the cap could not be kept")
-    if not (os.environ.get("MATHVERIFY_LLM_CACHE_DIR") or "").strip():
-        problems.append("MATHVERIFY_LLM_CACHE_DIR is not set: a measurement uses a cache of its own, so an answer "
-                        "cached under another commit or prompt is not replayed into it")
-    out = Path(args.out)
-    if not args.overwrite and any((out / f"{args.tag}_{x}").exists() for x in ("results.json", "progress.jsonl")):
-        problems.append(f"results for --tag {args.tag} exist in {out}: name a new tag or pass --overwrite")
-    return problems
+    fams = ["anthropic"] + (["meta"] if "meta" in available_families() else [])
+    return (problems + preflight.check_cap(args.max_cost) + [p for f in fams for p in preflight.check_family(f)]
+            + preflight.check_cache(getattr(args, "resume_cache", False)))
+
+
+_NOT_A_MEASUREMENT = ("llm_error", "harness_exception", "llm_fatal")
+
+
+def _not_measured(r) -> bool:
+    """An UNKNOWN that a provider or harness failure caused, not the verifier (panel F8). The pipeline records an
+    extraction that failed on the API as `ir_reason` 'llm_error: …' and the flag 'ir_reason:llm_error: …'
+    (pipeline.py, ir_extract.py), not as a bare flag. Only an UNKNOWN leaves the denominator: a CORRECT with such
+    a flag is a verdict and stays counted (measurement confirmation 2)."""
+    if r.get("verdict") != "UNKNOWN":
+        return False
+    flags = r.get("flags") or []
+    return (bool(set(flags) & set(_NOT_A_MEASUREMENT))
+            or any(str(f).startswith("ir_reason:llm_error") for f in flags)
+            or str(r.get("ir_reason") or "").startswith("llm_error"))
+
+
+def question_level(records) -> dict:
+    """Question-level false approvals (plan §1, panel F3, F8). Items that are not a measurement (`_not_measured`)
+    leave the denominator and are counted apart. A question counts as falsely approved when any of its wrong
+    solutions got CORRECT; the denominator is the number of questions with at least one measured wrong solution."""
+    measured = [r for r in records if not _not_measured(r)]
+    neg = [r for r in measured if r["labels"].get("solution_is_correct") is False]
+    by_q: dict[str, list] = {}
+    for r in neg:
+        by_q.setdefault(r.get("question_key") or r["labels"]["id"], []).append(r)
+    fa_q = sorted(q for q, rs in by_q.items() if any(x.get("verdict") == "CORRECT" for x in rs))
+    return {"excluded_not_measured": len(records) - len(measured),
+            "negative_items": len(neg),
+            "false_approved_items": sum(1 for r in neg if r.get("verdict") == "CORRECT"),
+            "negative_questions": len(by_q), "false_approved_questions": len(fa_q)}
 
 
 def _account(args, rec) -> None:
@@ -156,7 +176,7 @@ def _run_item(it, args):
     from mathverify.extract import EXEMPLAR_IDS
     from mathverify.llm import LLMFatalError
     ir_hand, sol, labels = split_for_verifier(it)
-    rec = {"labels": labels, "exemplar": it["id"] in EXEMPLAR_IDS}
+    rec = {"labels": labels, "exemplar": it["id"] in EXEMPLAR_IDS, "question_key": _question_key(it.get("question_tr"))}
     t0 = time.perf_counter()
     try:
         v_hand = verify(ir_hand, sol)
@@ -209,6 +229,14 @@ def _run_item(it, args):
 def render_md(s, records, args):
     n = len(records)
     md = "# F3 raporu — tam otomatik hat (soru metni → IR → sertifikalar → L4/L5)\n\n"
+    if s.get("aborted"):
+        md += (f"> **KISMİ SONUÇ: koşu durduruldu** ({s['aborted']}). Planlanan {s.get('planned')} öğeden {n} öğe "
+               f"koştu, {s.get('skipped', 0)} öğe atlandı; oranlar planlanan örneklemi temsil etmez. Durduğu anda "
+               f"defter ${s.get('spent_at_stop_usd') or 0:.2f}, son hâli ${s.get('spent_usd') or 0:.2f} (durduktan "
+               f"sonra biten çağrılar dahil).\n\n")
+    if s.get("served_mismatches"):
+        md += (f"> **Model uyuşmazlığı:** {s['served_mismatches']} çağrıda hizmet veren model istenen modelden farklı "
+               f"({s.get('served_models')}); bu çağrılar önbelleğe yazılmadı.\n\n")
     md += f"Öğe: **{n}** (örnekler {'dahil' if args.include_exemplars else 'hariç'}) · L4 {'kapalı' if args.no_l4 else 'açık'} · L5 {'kapalı' if args.no_l5 else 'açık'}\n\n"
     acc = [r for r in records if r.get("ir_accepted")]
     md += "## IR çıkarımı (L0/L1)\n\n"
@@ -309,6 +337,11 @@ def render_md(s, records, args):
     if s.get("spent_usd") is not None:
         md += (f"- Defter (yalnız önbellekten gelmeyen çağrılar, sınır bunu okur): **${s['spent_usd']:.2f}** · "
                f"önbellekten tekrar: ${s.get('replayed_usd', 0):.2f} · hizmet veren modeller: {s.get('served_models')}\n")
+    ql = s.get("question_level")
+    if ql:
+        md += (f"- **Soru düzeyinde yanlış onay (birincil, plan §1): {ql['false_approved_questions']}/"
+               f"{ql['negative_questions']} soru** · öğe düzeyinde {ql['false_approved_items']}/{ql['negative_items']} · "
+               f"ölçüm sayılmayıp paydadan çıkan öğe: {ql['excluded_not_measured']}\n")
     if s.get("excluded_by_question"):
         md += f"- Örnek bir soruyu paylaştığı için dışarıda bırakılan öğe: {s['excluded_by_question']}\n"
     if s.get("sample"):
@@ -344,14 +377,15 @@ def main(argv=None):
     ap.add_argument("--sample", type=int, default=None, help="hücrelere dengeli, tohumlu örneklem büyüklüğü")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--overwrite", action="store_true", help="aynı etiketin sonuçlarının üzerine yaz")
+    ap.add_argument("--resume-cache", action="store_true",
+                    help="dolu MATHVERIFY_LLM_CACHE_DIR ile bilerek devam et (yalnız bu ölçümün kendi önbelleği)")
     ap.add_argument("--pathb", action="store_true")
     ap.add_argument("--include-exemplars", action="store_true")
     ap.add_argument("--tag", default="f3")
     args = ap.parse_args(argv)
     from mathverify.extract import EXEMPLAR_IDS
-    from mathverify.llm import available_families
     from mathverify.llm.base import LEDGER
-    problems = _preflight(args, paid=bool(available_families()))
+    problems = _preflight(args, paid=_may_spend())
     if problems:
         for pr_ in problems:
             print("!! ÖN KONTROL: " + pr_, flush=True)
@@ -383,6 +417,8 @@ def main(argv=None):
     records = []
     t_all = time.perf_counter()
     aborted = None
+    spent_at_stop = None
+    skipped = 0
     spent = 0.0
     args.stop, args.lock, args.ledger_start = threading.Event(), threading.Lock(), LEDGER.fresh_usd()
     replay_start = LEDGER.replayed_usd()
@@ -392,11 +428,16 @@ def main(argv=None):
         # record and cost belong in the report. Nothing new starts (run_item checks the stop first).
         for k, fut in enumerate(as_completed(futs), start=1):
             if fut.cancelled():
+                skipped += 1
                 continue
             rec = fut.result()
             if rec.get("skipped"):
+                skipped += 1
                 continue
             records.append(rec)
+            # every record that ran is written, also one that finished after a stop: it was paid for
+            with progress.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({k_: v for k_, v in rec.items() if k_ not in ("extracted_ir", "tb")}, ensure_ascii=False, default=str) + "\n")
             if aborted:
                 continue
             # A billing/auth failure is not a measurement: stop instead of burning the rest.
@@ -410,6 +451,7 @@ def main(argv=None):
                 w in blob.lower() for w in ("credit", "billing", "balance", "quota", "insufficient_quota")) else None)
             if fatal:
                 aborted = str(fatal)[:300]
+                spent_at_stop = LEDGER.fresh_usd() - args.ledger_start
                 print(f"\n!! DURDURULDU: sağlayıcı faturalama/kimlik hatası — {aborted}\n", flush=True)
                 args.stop.set()
                 for f in futs:
@@ -421,6 +463,7 @@ def main(argv=None):
             spent = LEDGER.fresh_usd() - args.ledger_start
             if args.max_cost and spent >= args.max_cost:
                 aborted = f"spend cap reached: ${spent:.2f} >= ${args.max_cost:.2f}"
+                spent_at_stop = spent
                 print("\n!! DURDURULDU: harcama sınırı — " + aborted + "\n", flush=True)
                 args.stop.set()
                 for f in futs:
@@ -432,15 +475,18 @@ def main(argv=None):
                     f"${rec.get('cost_usd', 0):.2f} (toplam ${spent:.2f}) {rec.get('ms', 0)/1000:.0f}s"
                     + (f" ERR {rec['error']}" if rec.get("error") else ""))
             print(line, flush=True)
-            with progress.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({k_: v for k_, v in rec.items() if k_ not in ("extracted_ir", "tb")}, ensure_ascii=False, default=str) + "\n")
     records.sort(key=lambda r: r["labels"]["id"])
     summary = summarize(records)
     summary["total_ms"] = (time.perf_counter() - t_all) * 1000
     summary["aborted"] = aborted
     summary["spent_usd"] = round(LEDGER.fresh_usd() - args.ledger_start, 4)
     summary["replayed_usd"] = round(LEDGER.replayed_usd() - replay_start, 4)
+    summary["spent_at_stop_usd"] = None if spent_at_stop is None else round(spent_at_stop, 4)
+    summary["planned"] = len(items)
+    summary["skipped"] = skipped
     summary["served_models"] = LEDGER.served_models()
+    summary["served_mismatches"] = LEDGER.served_mismatches()
+    summary["question_level"] = question_level(records)
     summary["excluded_by_question"] = excluded_by_question
     summary["sample"] = {"n": args.sample, "seed": args.seed} if args.sample else None
     (out / f"{args.tag}_results.json").write_text(json.dumps({"summary": summary, "records": records}, ensure_ascii=False,

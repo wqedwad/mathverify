@@ -41,6 +41,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 from harness.loader import load_items, split_for_verifier  # noqa: E402
+from harness import preflight  # noqa: E402
 
 LABELS = ("right", "wrong", "undecided")
 
@@ -368,6 +369,19 @@ def render_md(s: dict[str, Any], records: list[dict[str, Any]], args) -> str:
     return md
 
 
+def _preflight(args, tag: str) -> list[str]:
+    """What stops a run before its first call (`harness/preflight.py`, the same checks as `run_f3`; stage 4 of
+    the measurement plan spends through this harness, architecture confirmation round). The tag check holds for
+    every run. The rest holds when the solver's client may reach a paid API: not under a pure cache replay and
+    not when a scripted client stands in for the family (the test-suite)."""
+    problems = preflight.check_tag(Path(args.out), tag, args.overwrite)
+    _, real = preflight.provider_client(args.family)
+    if not (preflight.may_spend() and real):
+        return problems
+    return (problems + preflight.check_cap(args.max_cost) + preflight.check_family(args.family)
+            + preflight.check_cache(args.resume_cache))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--family", choices=["anthropic", "meta"], required=True, help="çözümleri üreten aile")
@@ -379,8 +393,16 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--effort", default="xhigh")
     ap.add_argument("--tag", default=None, help="çıktı adı (varsayılan solver_<aile>)")
+    ap.add_argument("--overwrite", action="store_true", help="aynı etiketin sonuçlarının üzerine yaz")
+    ap.add_argument("--resume-cache", action="store_true",
+                    help="dolu MATHVERIFY_LLM_CACHE_DIR ile bilerek devam et (yalnız bu ölçümün kendi önbelleği)")
     args = ap.parse_args(argv)
     tag = args.tag or f"solver_{args.family}"
+    problems = _preflight(args, tag)
+    if problems:
+        for pr in problems:
+            print("!! " + pr, file=sys.stderr)
+        raise SystemExit(2)
     items = load_items(Path(args.items))
     if args.ids:
         want = set(args.ids.split(","))
