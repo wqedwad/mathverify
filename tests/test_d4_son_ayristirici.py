@@ -475,11 +475,13 @@ def test_sayo2_a_word_off_the_allow_list_leaves_the_claim_unread(p):
 @pytest.mark.parametrize("p", ["5 olabilecek en büyük değerdir", "5 olabilecek en küçük değer",
                                "5 (negatif olmayan tek değer)", "5 (negatif olmayan kök)", "5 (sıfır olmayan değer)",
                                "5 şüphesiz", "5 kuşkusuz", "5 değişmez", "5 (sabit kalır, değişmez)",
-                               "5 (tahmin edilen değer)", "5 (olası en büyük değer)", "5 (en büyük değer)",
+                               "5 (en büyük değer)",
                                "5 is the largest possible value", "5 kesinlikle", "5 tamsayısıdır", "5 (tek çözüm)",
                                "5 cevaptır"])
 def test_sark3_control_affirmative_prose_is_cleaned(p):
-    """A 'olmayan', 'şüphe' or 'tahmin' inside an affirmative phrase is no negation (coverage the allow list keeps)."""
+    """A 'olmayan' or 'şüphe' inside an affirmative phrase is no negation (coverage the allow list keeps). '5 (tahmin
+    edilen değer)' left this list on 10 Dec 2026 (YO-T2-4, DECISIONS §95): a value called estimated is a doubt; so did
+    '5 (olası en büyük değer)' the same day (review panel, §95 item 13): TDK reads 'olası' as 'muhtemel'."""
     assert verify(_ev("2 + 3"), _sol(p)).verdict == "CORRECT", p
     assert verify(_ev("2 + 4"), _sol(p)).verdict == "INCORRECT", p
 

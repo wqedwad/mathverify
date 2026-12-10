@@ -23,6 +23,7 @@ import sympy as sp
 from sympy.core.parameters import global_parameters
 from sympy import (S, Symbol, Rational, Integer, Interval, FiniteSet, Union, Intersection,
                    Complement, EmptySet, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Not, pi, E, I, oo, zoo, nan)
+from ..continuity import continuous_where_real
 from sympy.parsing.sympy_parser import (parse_expr, standard_transformations, convert_xor,
                                         stringify_expr)
 
@@ -1001,7 +1002,11 @@ def _arg_in_zero_two_pi(u, a):
             return a
         raise ParseError(f"arg({u}): the sign of its imaginary part is not certified, no reading in [0, 2*pi)")
     at = _ARG_POINT.get()
-    if at and all(s_.name in at for s_ in u.free_symbols):
+    # the sign at the point holds near it only where im(u) is continuous there: the verifier's one allow list
+    # (`continuity.continuous_where_real`, over the whole tree). sign/floor/... jump, and the left limit of
+    # arg(1 + (sign(x) + 1/2)*I) at 0 read the sign +1/2 of x = 0 and dropped the [0, 2*pi) branch the whole left
+    # side takes (SS2-YO-2, DECISIONS §95)
+    if at and all(s_.name in at for s_ in u.free_symbols) and continuous_where_real(im_u):
         ends = [s_ for s_ in u.free_symbols if at[s_.name] in (sp.oo, -sp.oo)]
         v = im_u.xreplace({s_: at[s_.name] for s_ in u.free_symbols if s_ not in ends})
         s = certified_sign(v) if not ends else _eventual_sign(v, ends[0], at[ends[0].name]) if len(ends) == 1 else None

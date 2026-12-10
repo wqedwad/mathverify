@@ -60,8 +60,51 @@ _NO_SOLUTION_PREFIX = (r"(?:(?:(?:denklemin|eşitsizliğin|fonksiyonun)\s+)?(?:�
 _NO_SOLUTION_SUFFIX = (r"(?:\s*\(\s*(?:boş\s+küme|∅|ø|\\emptyset|\\varnothing|empty\s+set)\s*\))?"
                        r"(?:\s*['’]?\s*(?:dir|dır|dur|dür|tir|tır|tur|tür))?")
 _NO_SOLUTION = re.compile(
-    r"^\s*(?:\$+|\\\()?\s*" + rf"(?:{_NO_SOLUTION_PREFIX})?" + rf"(?:{_EMPTY_SET_TEXT}|{_NO_SOLUTION_WORDS})"
+    r"^\s*(?:\$+|\\\()?\s*" + rf"(?P<prefix>{_NO_SOLUTION_PREFIX})?" + rf"(?:{_EMPTY_SET_TEXT}|{_NO_SOLUTION_WORDS})"
     + _NO_SOLUTION_SUFFIX + r"\s*(?:\$+|\\\))?\s*\.?\s*$", re.IGNORECASE)
+# The prefix names WHAT is empty, and only one reading of it is the task's answer. A domain prefix (tanım kümesi, T.K.,
+# TK, D(f), D_f, D, T) says the domain is empty: the answer of a domain_of task only; read as "no solution" elsewhere,
+# 'Tanım kümesi ∅' beside the empty solution set of sqrt(x) = -1 (whose domain is [0, oo)) was a CORRECT letter
+# (YO-T2-5). A solution-set prefix (çözüm kümesi, Ç, Ç.K., S) or the task's own variable says the solutions are none:
+# never a domain_of answer. Any other single letter ('f = ∅', 'G = ∅') names something else and is read as neither
+# (math panel of 10 Dec 2026, finding 4). Prefixes are told apart by their name with spaces and dots removed.
+_DOMAIN_NAMES = frozenset(("tanımkümesi", "fonksiyonuntanımkümesi", "tk", "t", "d"))
+_DOMAIN_NAME_RE = re.compile(r"d\(?[a-z]\)?|d_[a-z]")
+_SOLUTION_NAMES = frozenset(("çözümkümesi", "denkleminçözümkümesi", "eşitsizliğinçözümkümesi",
+                             "fonksiyonunçözümkümesi", "ç", "çk", "s"))
+# in a domain_of task a text about roots or solutions ('Çözüm yok', 'Fonksiyonun kökü yoktur') is not the domain
+_ROOT_WORDS = re.compile(r"çözüm|kök|solution|root|sağlanmaz", re.IGNORECASE)
+
+
+def _prefix_kind(prefix: str | None, ir: ProblemIR) -> str:
+    """'none', 'domain', 'solution' (the solution set, or the task's variable) or 'other' for the prefix `prefix`
+    that `_NO_SOLUTION` read before the empty set."""
+    if not prefix:
+        return "none"
+    name = re.sub(r"(?:=|:|∈|\\in)\s*$", "", prefix.strip().lower()).strip()
+    name = re.sub(r"[\s.]", "", name)
+    var = (ir.task.params or {}).get("var")
+    var = var.lower() if isinstance(var, str) else "x"
+    if name == var or name in _SOLUTION_NAMES:      # the variable first: 't ∈ ∅' for a task in t
+        return "solution"
+    if name in _DOMAIN_NAMES or _DOMAIN_NAME_RE.fullmatch(name):
+        return "domain"
+    return "other"
+
+
+def _says_no_solution(text: str, ir: ProblemIR) -> bool:
+    """Is `text` the empty set or "no solution" as a whole (`_NO_SOLUTION`), under a prefix that names what the task
+    asks for (`_prefix_kind`)? In a domain_of task: no prefix or a domain prefix, and no word about roots or
+    solutions. In any other task: no prefix, a solution-set prefix or the task's variable."""
+    m = _NO_SOLUTION.search(text)
+    if not m:
+        return False
+    kind = _prefix_kind(m.group("prefix"), ir)
+    if kind == "other":
+        return False
+    if ir.task.kind == "domain_of":
+        return kind in ("none", "domain") and not _ROOT_WORDS.search(text)
+    return kind in ("none", "solution")
 _NO_SOLUTION_MENTION = re.compile(
     r"çözüm(?:ü|leri|ler)?(\s*kümesi)?\s*(yok|boş)|kök(?:ü|leri|ler)?\s*yok|boş\s*küme|no\s*(real\s*)?(?:solution|root)"
     r"|∅|ø|emptyset|varnothing|(?:gerçek|gerçel|reel)\s+(?:kök|çözüm|sayı)",
@@ -76,7 +119,7 @@ def _from_letter(ir: ProblemIR, solution: Solution, ctx, text: str | None = None
     # one marked number in a unit the IR's value is proved to count in is the plain number ('%20' is 20 for
     # (p2 - p1)/p1*100; `Ctx.plain_unit_reading`, final attack EK 8)
     ca.payload = ctx.plain_unit_reading(ir.options[ca.option] if text is None else text)
-    if ir.answer_shape in ("set", "interval") and _NO_SOLUTION.search(str(ca.payload).lower()):
+    if ir.answer_shape in ("set", "interval") and _says_no_solution(str(ca.payload).lower(), ir):
         ca.payload = "{}"
     named = ctx.option_condition_set(ca.option, text)
     if named is not None and ir.answer_shape not in ("set", "interval") and isinstance(named, sp.FiniteSet) \
@@ -289,8 +332,8 @@ def _mc_consistency(ir: ProblemIR, solution: Solution, ctx) -> LayerResult | Non
         opt_text = str(ir.options[ca.option]).strip().lower()
         # the empty set or "no solution" named inside something more ('{∅}', '∅ ∪ {1}', 'Çözüm yok değil'): read as
         # written below by the option's reader, never by its words (final attack G4YO-1)
-        mention = not _NO_SOLUTION.search(opt_text) and bool(_NO_SOLUTION_MENTION.search(opt_text))
-        if _NO_SOLUTION.search(opt_text):
+        mention = not _says_no_solution(opt_text, ir) and bool(_NO_SOLUTION_MENTION.search(opt_text))
+        if _says_no_solution(opt_text, ir):
             # "Çözüm yok" is the empty solution set, not "does not exist": the generic "yok" test
             # below refuted a correct empty-set answer that chose it (audit of 25 Sep 2026)
             ev = {"option": ca.option, "option_text": opt_text, "claimed": str(ca.payload)}
@@ -423,7 +466,14 @@ _NEGATION = re.compile(
     r"|(?<!\w)(?:invalid|rejected|reject|extraneous|discarded|false)(?!\w)"
     r"|(?<!\w)m[ıiuü](?:d[ıiuü]r|s[ıiuü]n(?:[ıiuü]z)?|y[ıiuü]m|y[ıiuü]z)?(?!\w)"
     r"|(?<!\w)(?:not|no|nor|never|cannot|can't|isn't|isnt|aren't|doesn't|don't|won't|wrong|incorrect|false|except|"
-    r"maybe|perhaps|probably|possibly|unlikely|might|doubt|unsure)(?!\w)|\?", re.IGNORECASE)
+    r"maybe|perhaps|probably|possibly|unlikely|might|doubt|unsure)(?!\w)|\?"
+    # a word of likelihood said of the value itself ('5 muhtemel', '5 olası cevap', '5 mümkün', '5 olasıdır'): a doubt
+    # like 'muhtemelen 5' (YO-T2-4). Inside a phrase that names a range or a count ('mümkün olan en büyük', 'olası
+    # durum') it is removed before this test (`_AFFIRMATIVE_PHRASES`); 'olasılık' (probability) is another word
+    r"|(?<!\w)(?:olas[ıi]|muhtemel|m[üu]mk[üu]n)(?:d[ıiuü]r|t[ıiuü]r)?(?!\w)"
+    # an adverb of likelihood ('5 olasılıkla', '5 büyük olasılıkla', '5 yüksek ihtimalle'): 'probably 5' (math panel
+    # of 10 Dec 2026, finding 2)
+    r"|(?<!\w)(?:olas[ıi]l[ıi]kla|ihtimal\w*)(?!\w)", re.IGNORECASE)
 
 
 # The prose after a value that the cleaner may drop: words that leave the value as it is (a copula, a count or unit word,
@@ -436,10 +486,10 @@ _NEGATION = re.compile(
 _TAIL_ALLOWED = frozenset("""
 bulunur bulunmuştur bulunmaktadır olur olarak elde edilir edildi olmalıdır olmalı eşittir eşit doğrudur doğru dır dir dur
 dür tır tir tur tür tane adet birim birimkare br br² cevap cevaptır cevabı cevabıdır sonuç sonuçtur sonucu sonucudur sonucuna
-ulaşılır bu çözüm çözümdür çözümü değer değerdir değeri değeridir en büyük büyüğü küçük küçüğü fazla az çok olabilecek
-alabileceği olası mümkün olan tek eşsiz kesin kesindir kesinlikle şüphesiz kuşkusuz muhtemel durum durumdur farklı vardır
+ulaşılır bu çözüm çözümdür çözümü değer değerdir değeri değeridir en büyük büyüğü küçük küçüğü fazla az çok
+olan tek eşsiz kesin kesindir kesinlikle şüphesiz kuşkusuz farklı vardır
 tamsayı tamsayıdır tamsayısıdır tam sayı sayıdır pozitif negatif sıfır sıfırdan kök köktür kökü çift katlı sabit sabittir
-kalır değişmez tamamı beklendiği gibi tahmin edilen edildiği olasılık olasılıkla olduğu için alınır nokta noktası noktasıdır
+kalır değişmez tamamı edilen edildiği olasılık olduğu için alınır nokta noktası noktasıdır
 derece radyan rad cm mm km kg gr ton lt litre ml cm² cm2 m² m2 cm³ m³ km² saat sa dakika dk saniye sn gün hafta ay yıl lira tl
 kuruş kişi metre santimetre kilometre gram kilogram km/sa m/sn m/s
 is the answer final value largest smallest maximum minimum units unit equals yani yüzden budur dolayısıyla böylece
@@ -461,12 +511,28 @@ def _tail_word_allowed(n: str) -> bool:
         return True
     m = _COPULA.match(n)
     return m is not None and m.group(1) in _COPULA_STEMS
-# phrases of words the negation test would read wrongly: 'negatif olmayan' (nonnegative), 'olabilecek en büyük', 'muhtemel
-# durum' (a possible outcome), 'şüphesiz' (doubtless), 'değişmez' (constant), 'tahmin edilen' (the estimated one)
+# phrases of words the negation test would read wrongly, removed before it: 'negatif olmayan' (nonnegative), the
+# extreme value of a range ('olabilecek en büyük', 'alabileceği en küçük', 'mümkün olan en büyük'), a COUNT of the
+# possible cases ('36 olası durum vardır', 'olası sonuç sayısı'), 'beklendiği gibi', 'şüphesiz' (doubtless),
+# 'değişmez' (constant). Each is bound to the words that make it a range or a count; alone, 'olabilecek', 'olası',
+# 'muhtemel', 'gibi' doubt the value ('5 olabilecek değer', '5 muhtemel durum', '5 gibi'). Not 'olası en büyük': TDK
+# reads 'olası' as 'muhtemel', so '5 olası en büyük değer' may say "probably the largest" (math panel of 10 Dec
+# 2026, findings 2 and 3, correcting DECISIONS §95 item 2). Not 'en fazla'/'en az' after the value: '5 en fazla' is
+# also "at most 5". Not 'tahmin edilen': '5 (tahmin edilen değer)' says 5 is an estimate (YO-T2-4)
 _AFFIRMATIVE_PHRASES = re.compile(
-    r"(?<!\w)(?:(?:negatif|pozitif|sıfır|boş)\s+olmayan|olabilecek|alabileceği|olası|muhtemel\s+(?:durum|sonuç)\w*"
-    r"|şüphesiz|kuşkusuz|değişmez|tahmin\s+edil(?:en|diği)|largest\s+possible|smallest\s+possible)(?!\w)",
+    r"(?<!\w)(?:(?:negatif|pozitif|sıfır|boş)\s+olmayan"
+    r"|(?:olabilecek|alabileceği|m[üu]mk[üu]n\s+olan)(?=\s+en\s+(?:büyük|küçük)(?!\w))"
+    r"|olas[ıi]\s+(?:durum|sonuç)(?:lar)?\s+(?:vardır|sayısı\w*)"
+    r"|beklendiği\s+gibi|şüphesiz|kuşkusuz|değişmez|largest\s+possible|smallest\s+possible)(?!\w)",
     re.IGNORECASE)
+# a radian word after the value: a unit of the claim, like '°'. It is dropped only where the IR's value is proved to be a
+# radian measure (`Ctx.angles_in_radians`); elsewhere the IR's number may count degrees, and '30 radyan' (1718.87°) was
+# certified for the 30 of x + 2x + 3x = 180 (YO-T2-6, DECISIONS §95)
+_RADIAN_WORDS = frozenset(("radyan", "rad", "radian", "radians", "radyandır", "radyandir"))
+# a degree word after the value: dropped only where the IR's value is NOT proved a radian measure. Where it is,
+# 'pi/6 derece' for asin(1/2) is pi**2/1080 radians and was certified as pi/6 (math panel of 10 Dec 2026, finding 1);
+# the parser converts '30°' and '30 derece' itself, so only a payload it could not read reaches this
+_DEGREE_WORDS = frozenset(("derece", "derecedir", "deg", "degree", "degrees", "°"))
 _TAIL_PUNCT = "()[]{}\"'«»“”.,;:!#*"
 
 
@@ -482,6 +548,14 @@ def _tail_reading(words: list, ctx) -> str:
     text = _AFFIRMATIVE_PHRASES.sub(" ", " ".join(words).lower().replace("\u0307", ""))
     if _NEGATION.search(text):
         return "negated"
+    words_ = {w.strip(_TAIL_PUNCT) for w in text.split()}
+    if words_ & (_RADIAN_WORDS | _DEGREE_WORDS):
+        try:
+            radians = ctx.angles_in_radians()
+        except Exception:  # noqa: BLE001 - not proved: the unit stays open
+            radians = None
+        if radians is None or (words_ & _RADIAN_WORDS and not radians) or (words_ & _DEGREE_WORDS and radians):
+            return "unknown"
     return "allowed" if all(_tail_word_allowed(n) or (_TAGLIKE.match(n) and not any(ch.isdigit() for ch in n))
                             for n in (w.strip(_TAIL_PUNCT) for w in text.split()) if n) else "unknown"
 

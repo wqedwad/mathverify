@@ -1,7 +1,8 @@
 """F3 evaluation: the fully automatic pipeline on raw questions.
 
-    python -m harness.run_f3 [--limit N] [--ids a,b] [--filter PREFIX] [--workers 6]
-                             [--no-l4] [--no-l5] [--pathb] [--include-exemplars] [--out reports]
+    python -m harness.run_f3 --max-cost USD --tag NAME [--limit N] [--ids a,b] [--filter PREFIX]
+                             [--sample N --seed S] [--workers 6] [--no-l4] [--no-l5] [--no-l6] [--pathb]
+                             [--include-exemplars] [--out reports]
 
 Per item (labels stay in the harness, D2):
   auto   question_tr + options -> extract_ir (two-family round-trip) -> verify the item's
@@ -11,13 +12,27 @@ Per item (labels stay in the harness, D2):
          of path b; D detection through restructured steps)
 Metrics: extraction accept rate, round-trip scores, verdict agreement, precision/coverage of
 the automatic pipeline, L4/L5 flag effects, cost and latency. Exemplar items (few-shot) are
-excluded from the metrics unless --include-exemplars.
+excluded from the metrics unless --include-exemplars, and so is every other item of an exemplar's
+QUESTION: the four cells of one question share its text, and the extractor saw that text with its
+hand-written IR in the prompt (review panel of 10 Dec 2026, measurement F1).
+
+A paid run (an API key in the environment) is refused before its first call unless it can be
+accounted for (`_preflight`; panel findings F4, F5, F11 and architecture F9): a spend cap, a model
+named for each family, priced and not a Haiku model, a cache directory of its own, and a tag whose
+results do not exist yet. The cap reads the process-wide ledger of FRESH calls (`llm.LEDGER`), so the
+cost of path b, of retries and of an item that later raised is counted, and a call replayed from the
+cache is not; workers check the stop before each item, and a call already running when the cap is
+reached is still paid for and reported.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import random
+import re
 import sys
+import threading
 import time
 import traceback
 from collections import Counter
@@ -57,7 +72,85 @@ def _l6_record(pr):
             "calls": pr.critic.get("calls", 0)}
 
 
+def _question_key(text) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip().lower()
+
+
+def exemplar_questions(items) -> set[str]:
+    """The question texts of the few-shot exemplars (`EXEMPLAR_IDS`): an item that shares one is not out of sample,
+    whatever its id (measurement F1: 99 of the 238 F3 items, 64 of the 126 negatives)."""
+    from mathverify.extract import EXEMPLAR_IDS
+    return {_question_key(it.get("question_tr")) for it in items if it["id"] in EXEMPLAR_IDS}
+
+
+def stratified_sample(items, n: int, seed: int):
+    """n items, the cells in turn (A, B, C, D), each cell's items in an order fixed by `seed`: a calibration run sees
+    every cell, not the first ids of the sorted list (measurement F10)."""
+    rng = random.Random(seed)
+    by_cell: dict[str, list] = {}
+    for it in sorted(items, key=lambda i: i["id"]):
+        by_cell.setdefault(it.get("cell", "?"), []).append(it)
+    for v in by_cell.values():
+        rng.shuffle(v)
+    out, cells = [], sorted(by_cell)
+    while len(out) < n and any(by_cell.values()):
+        for c in cells:
+            if by_cell[c] and len(out) < n:
+                out.append(by_cell[c].pop())
+    return out
+
+
+def _preflight(args, paid: bool) -> list[str]:
+    """What stops a paid run before its first call (an empty list: none). Off when no API key is set: nothing can
+    be spent then."""
+    if not paid:
+        return []
+    from mathverify.llm.base import PRICING
+    from mathverify.llm import available_families
+    problems = []
+    if args.max_cost is None or args.max_cost <= 0:
+        problems.append("--max-cost USD is required for a paid run")
+    for fam, env in (("anthropic", "MATHVERIFY_ANTHROPIC_MODEL"), ("meta", "MATHVERIFY_META_MODEL")):
+        if fam not in available_families():
+            continue
+        m = (os.environ.get(env) or "").strip()
+        if not m:
+            problems.append(f"{env} is not set: the model must be named, not taken from a default")
+        elif "haiku" in m.lower():
+            problems.append(f"{env}={m}: Haiku models are not used in this project's measurements")
+        elif m not in PRICING:
+            problems.append(f"{env}={m} has no price in llm.base.PRICING: the cap could not be kept")
+    if not (os.environ.get("MATHVERIFY_LLM_CACHE_DIR") or "").strip():
+        problems.append("MATHVERIFY_LLM_CACHE_DIR is not set: a measurement uses a cache of its own, so an answer "
+                        "cached under another commit or prompt is not replayed into it")
+    out = Path(args.out)
+    if not args.overwrite and any((out / f"{args.tag}_{x}").exists() for x in ("results.json", "progress.jsonl")):
+        problems.append(f"results for --tag {args.tag} exist in {out}: name a new tag or pass --overwrite")
+    return problems
+
+
+def _account(args, rec) -> None:
+    """Stop the run, in the worker itself, once the ledger of fresh calls reaches the cap or a billing failure
+    is seen, so no worker starts another paid item (measurement F5)."""
+    lock = getattr(args, "lock", None)
+    if lock is None:
+        return
+    from mathverify.llm.base import LEDGER
+    with lock:
+        if rec.get("fatal") or (args.max_cost and LEDGER.fresh_usd() - args.ledger_start >= args.max_cost):
+            args.stop.set()
+
+
 def run_item(it, args):
+    stop = getattr(args, "stop", None)
+    if stop is not None and stop.is_set():       # the run was stopped: no new paid call
+        return {"labels": split_for_verifier(it)[2], "skipped": True}
+    rec = _run_item(it, args)
+    _account(args, rec)
+    return rec
+
+
+def _run_item(it, args):
     from mathverify.pipeline import run_pipeline
     from mathverify.verifier import verify
     from mathverify.extract import EXEMPLAR_IDS
@@ -213,6 +306,13 @@ def render_md(s, records, args):
     ms = [r.get("ms", 0) for r in records]
     md += f"\n## Maliyet / süre\n\n- Toplam maliyet: **${cost:.2f}** · öğe başına ${cost/n:.3f}\n" if n else ""
     md += f"- Ortalama süre/öğe: {sum(ms)/n/1000:.1f} s · toplam LLM çağrısı: {sum(r.get('calls', 0) for r in records)}\n" if n else ""
+    if s.get("spent_usd") is not None:
+        md += (f"- Defter (yalnız önbellekten gelmeyen çağrılar, sınır bunu okur): **${s['spent_usd']:.2f}** · "
+               f"önbellekten tekrar: ${s.get('replayed_usd', 0):.2f} · hizmet veren modeller: {s.get('served_models')}\n")
+    if s.get("excluded_by_question"):
+        md += f"- Örnek bir soruyu paylaştığı için dışarıda bırakılan öğe: {s['excluded_by_question']}\n"
+    if s.get("sample"):
+        md += f"- Örneklem: {s['sample']['n']} öğe, hücrelere dengeli, tohum {s['sample']['seed']}\n"
     md += "\n## Hatalı / UNKNOWN öğeler\n\n"
     for r in records:
         ok = _expected_ok(r["labels"], r.get("verdict"))
@@ -239,20 +339,41 @@ def main(argv=None):
                          "varsayılana düşer ve her kayda `solver_family_unknown` bayrağı konur; "
                          "gerçek bir AI çözücünün çıktıları ölçülürken BU BAYRAK VERİLMELİDİR.")
     ap.add_argument("--max-cost", type=float, default=None,
-                    help="toplam harcama bu dolar değerine ulaşınca taramayı durdur")
+                    help="önbellekten gelmeyen çağrıların toplamı bu dolar değerine ulaşınca taramayı durdur "
+                         "(ücretli koşuda zorunlu)")
+    ap.add_argument("--sample", type=int, default=None, help="hücrelere dengeli, tohumlu örneklem büyüklüğü")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--overwrite", action="store_true", help="aynı etiketin sonuçlarının üzerine yaz")
     ap.add_argument("--pathb", action="store_true")
     ap.add_argument("--include-exemplars", action="store_true")
     ap.add_argument("--tag", default="f3")
     args = ap.parse_args(argv)
     from mathverify.extract import EXEMPLAR_IDS
-    items = load_items(Path(args.items))
+    from mathverify.llm import available_families
+    from mathverify.llm.base import LEDGER
+    problems = _preflight(args, paid=bool(available_families()))
+    if problems:
+        for pr_ in problems:
+            print("!! ÖN KONTROL: " + pr_, flush=True)
+        raise SystemExit(2)
+    all_items = load_items(Path(args.items))
+    items = list(all_items)
     if args.ids:
         want = set(args.ids.split(","))
         items = [it for it in items if it["id"] in want]
     if args.filter:
         items = [it for it in items if it["id"].startswith(args.filter)]
+    excluded_by_question = 0
     if not args.include_exemplars:
+        exq = exemplar_questions(all_items)
+        n0 = len(items)
         items = [it for it in items if it["id"] not in EXEMPLAR_IDS]
+        n1 = len(items)
+        items = [it for it in items if _question_key(it.get("question_tr")) not in exq]
+        excluded_by_question = n1 - len(items)
+        print(f"örnek dışı bırakılan: {n0 - n1} örnek öğe, aynı soruyu paylaşan {excluded_by_question} öğe", flush=True)
+    if args.sample:
+        items = stratified_sample(items, args.sample, args.seed)
     if args.limit:
         items = items[:args.limit]
     out = Path(args.out)
@@ -263,11 +384,21 @@ def main(argv=None):
     t_all = time.perf_counter()
     aborted = None
     spent = 0.0
+    args.stop, args.lock, args.ledger_start = threading.Event(), threading.Lock(), LEDGER.fresh_usd()
+    replay_start = LEDGER.replayed_usd()
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futs = {pool.submit(run_item, it, args): it for it in items}
+        # After a stop the loop keeps collecting: a call already running when the run stopped is paid for, so its
+        # record and cost belong in the report. Nothing new starts (run_item checks the stop first).
         for k, fut in enumerate(as_completed(futs), start=1):
+            if fut.cancelled():
+                continue
             rec = fut.result()
+            if rec.get("skipped"):
+                continue
             records.append(rec)
+            if aborted:
+                continue
             # A billing/auth failure is not a measurement: stop instead of burning the rest.
             # Primary signal is structural (`fatal`, set from LLMFatalError in run_item). The
             # substring scan is only a backstop for a provider wording the client has not
@@ -280,19 +411,20 @@ def main(argv=None):
             if fatal:
                 aborted = str(fatal)[:300]
                 print(f"\n!! DURDURULDU: sağlayıcı faturalama/kimlik hatası — {aborted}\n", flush=True)
+                args.stop.set()
                 for f in futs:
                     f.cancel()
-                break
-            spent += rec.get("cost_usd", 0.0)
-            # a spend cap is not an optimisation: an unattended sweep that loops or picks an
-            # unexpectedly expensive effort can drain a balance, and the run is worth nothing
-            # once it is out of money anyway
+                continue
+            # the cap reads the ledger of fresh calls: path b, retries and an item that raised after paying are in
+            # it, a replay from the cache is not (measurement F5). A spend cap is not an optimisation: an
+            # unattended sweep that loops or picks an unexpectedly expensive effort can drain a balance.
+            spent = LEDGER.fresh_usd() - args.ledger_start
             if args.max_cost and spent >= args.max_cost:
                 aborted = f"spend cap reached: ${spent:.2f} >= ${args.max_cost:.2f}"
                 print("\n!! DURDURULDU: harcama sınırı — " + aborted + "\n", flush=True)
+                args.stop.set()
                 for f in futs:
                     f.cancel()
-                break
             lab = rec["labels"]
             line = (f"[{k}/{len(items)}] {lab['id']:<18} {lab['cell']} -> {rec.get('verdict'):<9} hand={rec.get('hand_verdict')} "
                     f"ir={rec.get('ir_accepted')} rounds={rec.get('ir_rounds')} scores={rec.get('judge_scores')} "
@@ -306,7 +438,11 @@ def main(argv=None):
     summary = summarize(records)
     summary["total_ms"] = (time.perf_counter() - t_all) * 1000
     summary["aborted"] = aborted
-    summary["spent_usd"] = round(spent, 4)
+    summary["spent_usd"] = round(LEDGER.fresh_usd() - args.ledger_start, 4)
+    summary["replayed_usd"] = round(LEDGER.replayed_usd() - replay_start, 4)
+    summary["served_models"] = LEDGER.served_models()
+    summary["excluded_by_question"] = excluded_by_question
+    summary["sample"] = {"n": args.sample, "seed": args.seed} if args.sample else None
     (out / f"{args.tag}_results.json").write_text(json.dumps({"summary": summary, "records": records}, ensure_ascii=False,
                                                               indent=1, default=str), encoding="utf-8")
     md = render_md(summary, records, args)

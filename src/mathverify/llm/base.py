@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 __all__ = ["LLMResponse", "LLMClient", "LLMError", "LLMFatalError", "LLMCreditError", "LLMAuthError",
-           "extract_json", "PRICING", "cost_usd"]
+           "extract_json", "PRICING", "cost_usd", "SpendLedger", "LEDGER", "cacheable"]
 
 
 class LLMError(RuntimeError):
@@ -66,14 +68,18 @@ class LLMClient(Protocol):
                  max_tokens: int = 16000, tag: str = "") -> LLMResponse: ...
 
 
-# USD per million tokens (input, output). Anthropic first-party rates (claude-api skill,
-# cached 2026-06-24). Meta Model API rates from dev.meta.ai at the time of writing; when a
-# model is missing here the cost is reported as 0 and flagged in the evidence.
+# USD per million tokens (input, output). Anthropic first-party list rates (claude-api reference,
+# cached 2026-11-03). Meta Model API rates from dev.meta.ai at the time of writing. A model missing
+# here is charged at the highest rates in the table (see `cost_usd`), never at 0.
 PRICING: dict[str, tuple[float, float]] = {
+    # Anthropic list prices, USD per million input / output tokens (claude-api reference, cached 2026-11-03)
+    "claude-fable-5-2": (8.0, 40.0),
     "claude-fable-5-1": (10.0, 50.0),
     "claude-fable-5": (10.0, 50.0),
+    "claude-opus-5-5": (4.0, 20.0),
     "claude-opus-5": (5.0, 25.0),
     "claude-opus-4-8": (5.0, 25.0),
+    "claude-sonnet-5-5": (2.0, 10.0),
     "claude-sonnet-5": (2.0, 10.0),
     "claude-haiku-4-5": (1.0, 5.0),
     # Meta Model API standard tier (dev.meta.ai/docs/pricing-rate-limits, fetched 2026-09-18)
@@ -86,7 +92,13 @@ PRICING: dict[str, tuple[float, float]] = {
 
 
 def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
-    pin, pout = PRICING.get(model, (0.0, 0.0))
+    """Cost of one call in USD.
+
+    A model missing from `PRICING` is charged at the highest input and output rates in the table,
+    so a spending cap (`--max-cost`) stops early rather than never (fail-closed). Until 2026-12-10
+    an unknown model cost 0 and silently switched the cap off (DECISIONS §95)."""
+    pin, pout = PRICING.get(model) or (max(v[0] for v in PRICING.values()),
+                                       max(v[1] for v in PRICING.values()))
     return (input_tokens * pin + output_tokens * pout) / 1_000_000
 
 
@@ -113,3 +125,69 @@ def extract_json(text: str) -> Any:
 
 def now_ms() -> float:
     return time.perf_counter() * 1000
+
+
+class SpendLedger:
+    """Process-wide record of what the LLM clients actually spent (DECISIONS §95, panel F5/F11).
+
+    Every client adds the cost of a FRESH (billed) response here and the would-be cost of a
+    response replayed from `llm_cache/` separately. A harness spending cap reads `fresh_usd()`,
+    so it counts every billed call, including path-b calls, retries and calls of an item that
+    later raised; before this ledger the cap only saw costs that reached an item's record.
+    Thread-safe: `run_f3` runs items in a thread pool."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._fresh = 0.0
+        self._replayed = 0.0
+        self._served: Counter[str] = Counter()
+        self._mismatch = 0
+
+    def add(self, resp: "LLMResponse", requested_model: str | None = None) -> None:
+        with self._lock:
+            if resp.cached:
+                self._replayed += resp.cost_usd
+                return
+            self._fresh += resp.cost_usd
+            self._served[resp.model] += 1
+            if requested_model is not None and resp.model != requested_model:
+                self._mismatch += 1
+
+    def fresh_usd(self) -> float:
+        with self._lock:
+            return self._fresh
+
+    def replayed_usd(self) -> float:
+        with self._lock:
+            return self._replayed
+
+    def served_models(self) -> dict[str, int]:
+        """Histogram of the models that served fresh calls (the API's `model` field)."""
+        with self._lock:
+            return dict(self._served)
+
+    def served_mismatches(self) -> int:
+        with self._lock:
+            return self._mismatch
+
+    def reset(self) -> None:
+        with self._lock:
+            self._fresh = self._replayed = 0.0
+            self._served.clear()
+            self._mismatch = 0
+
+
+LEDGER = SpendLedger()
+
+# A response with one of these stop reasons is not a complete answer: replaying it from the cache
+# would freeze a truncation or a refusal into every later run (two `max_tokens` records of the
+# Meta solver sat in llm_cache/ on 10 Dec 2026).
+_UNCACHEABLE_STOPS = frozenset(("refusal", "max_tokens", "error"))
+
+
+def cacheable(resp: "LLMResponse", requested_model: str) -> bool:
+    """May this fresh response be written to the cache? No when it was refused, cut off, or served
+    by another model than the one requested (e.g. a server-side refusal fallback): the cache key
+    names the requested model, so a later run would silently replay another model's answer."""
+    return resp.stop_reason not in _UNCACHEABLE_STOPS and resp.model == requested_model
+

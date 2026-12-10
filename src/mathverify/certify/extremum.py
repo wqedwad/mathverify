@@ -19,6 +19,7 @@ import mpmath as mp
 import sympy as sp
 from sympy import S, Interval, FiniteSet, ConditionSet, oo
 
+from ..continuity import discontinuous_nodes
 from ..equiv import answers_equivalent
 from ..equiv.numeric import certified_sign, num_equal, to_mp
 from ..equiv.sets import scalar_equal
@@ -26,6 +27,7 @@ from ..sandbox import run as sb_run
 from ..sandbox.pool import CasResult
 from ..sandbox.exactsets import at_risk, exact_solveset
 from .base import Ctx, Timer, result, unknown, parse_or_unknown, condition_not_applied
+from .limits import one_sided_limit
 
 LAYER = "certify.extremum"
 
@@ -100,6 +102,75 @@ def _kinks(f, var, region, timeout) -> tuple[list, bool]:
             else:
                 complete = False
     return list(dict.fromkeys(pts)), complete
+
+
+# the first-derivative test is applied only to an f continuous wherever it is real-valued
+# (`continuity.continuous_where_real`, the verifier's one allow list, over the whole tree) apart from the
+# nodes of `_JUMPING`, whose possible jumps are enumerated and classified by one-sided limits. Anything else
+# (an unknown or newly added function, a Derivative, a power with a variable exponent such as 0**(x**2))
+# makes the classification abstain rather than presume continuity (SS2-YO-1 review, DECISIONS §95)
+# nodes that jump although they are defined at the point (sign(0) = 0, Heaviside(0) = 1/2, atan2 on its
+# cut y = 0 < -x, acot(0) = pi/2 between -pi/2 and pi/2): the first-derivative test presumes continuity there
+_JUMPING = (sp.sign, sp.Heaviside, sp.atan2, sp.acot)
+
+
+def _jump_points(f, var, region, timeout) -> tuple[list, bool]:
+    """Points of `region` where f may be discontinuous although defined: the zeros of the argument of
+    sign/Heaviside/acot and of the first argument (y) of atan2 (a superset of its cut). The bool says
+    whether the list is complete (False when a zero set is not a finite set of real numbers)."""
+    pts: list = []
+    for node in sp.preorder_traversal(f):
+        if not isinstance(node, _JUMPING):
+            continue
+        u = node.args[0]
+        if not u.has(var):
+            continue
+        r = sb_run("mathverify.sandbox.ops:solveset_in", sp.Eq(u, 0), var, region, timeout=timeout)
+        if not (r.ok and (r.value is S.EmptySet or isinstance(r.value, FiniteSet))):
+            return [], False
+        if not all(p.is_number and p.is_real is True for p in r.value):
+            return [], False
+        pts += list(r.value)
+    return list(dict.fromkeys(pts)), True
+
+
+def _cmp(a, b) -> int | None:
+    """-1, 0 or 1 for a < b, a = b, a > b when CERTIFIED (`certified_sign` of a - b), else None."""
+    try:
+        s_ = certified_sign(sp.sympify(a) - sp.sympify(b))
+    except Exception:  # noqa: BLE001
+        return None
+    return s_ if s_ in (-1, 0, 1) else None
+
+
+def _one_sided_test(f, var, c, fc, sl, sr, is_max, timeout) -> tuple[bool | None, dict[str, Any]]:
+    """Is c a local extremum of the requested type when f may jump at c? f is monotone on each side of c
+    near it (the sign of f' there is sl on the left, sr on the right), so its one-sided limits L-, L+ exist,
+    and the values on a small left neighbourhood lie strictly between f(c - delta) and L-, approaching L-.
+    Local minimum (f(c) <= f(x) near c): on the left, f(c) <= L- when f decreases there, f(c) < L- when it
+    increases; on the right, f(c) <= L+ when f increases, f(c) < L+ when it decreases. Local maximum: the
+    mirror. With L- = L+ = f(c) this is the first-derivative test. None when a limit or a comparison is not
+    decided exactly (SS2-YO-1: x**2 + sign(x) had its "local minimum" 0 at 0 certified; f(0-) = -1)."""
+    ev: dict[str, Any] = {"point": str(c), "value": str(fc)}
+    lims = []
+    for d in ("-", "+"):
+        k, v, lev = one_sided_limit(f, var, c, d, timeout)
+        ev["limit" + d] = str(v)
+        if k != "VAR":
+            ev["reason"] = "one_sided_limit_undecided"
+            return None, ev
+        lims.append(v)
+    cl, cr = _cmp(fc, lims[0]), _cmp(fc, lims[1])
+    if cl is None or cr is None:
+        ev["reason"] = "jump_comparison_undecided"
+        return None, ev
+    if is_max:
+        left_ok = (sl > 0 and cl >= 0) or (sl < 0 and cl > 0)
+        right_ok = (sr < 0 and cr >= 0) or (sr > 0 and cr > 0)
+    else:
+        left_ok = (sl < 0 and cl <= 0) or (sl > 0 and cl < 0)
+        right_ok = (sr > 0 and cr <= 0) or (sr < 0 and cr < 0)
+    return left_ok and right_ok, ev
 
 
 def _scan_better(f, var, lo, hi, cval, is_max, n=2000):
@@ -370,9 +441,22 @@ def certify_local_extremum(f, var, domain: sp.Set, which: str, claimed, timeout:
     if not all(c.is_number and c.is_real is True for c in list(rd.value) + list(rs.value)):
         ev["reason"] = "critical_point_realness_undecided"     # not dropped from a complete list (SS-YO-1)
         return None, ev
-    cps = list(rd.value) + kinks + list(rs.value)
+    # a point where f may jump is a candidate too, classified by its one-sided limits: the first-derivative
+    # test presumes continuity, and x**2 + sign(x) had the "local minimum" 0 at 0 certified (SS2-YO-1)
+    unknown = discontinuous_nodes(f, extra=_JUMPING)
+    if unknown:
+        ev["reason"] = "continuity_not_established"
+        ev["functions"] = unknown
+        return None, ev
+    jumps, jc = _jump_points(f, var, region, timeout) if f.has(*_JUMPING) else ([], True)
+    if not jc:
+        ev["reason"] = "discontinuity_points_not_enumerated"
+        return None, ev
+    cps = list(rd.value) + kinks + jumps + list(rs.value)
     cps = sorted(dict.fromkeys(cps), key=lambda c: float(c))
     ev["critical_points"] = [str(c) for c in cps]
+    if jumps:
+        ev["possible_jumps"] = [str(c) for c in jumps]
     lo = region.inf if region.inf != -oo else None
     hi = region.sup if region.sup != oo else None
     extrema = []           # (point, value) of the requested type
@@ -389,6 +473,19 @@ def certify_local_extremum(f, var, domain: sp.Set, which: str, claimed, timeout:
         if sl not in (-1, 0, 1) or sr not in (-1, 0, 1) or sl == 0 or sr == 0:
             ev["reason"] = "classification_undecided"
             return None, ev
+        if any(scalar_equal(c, j) is True for j in jumps):
+            fc = sp.simplify(f.subs(var, c))
+            if _num(fc) is None:
+                ev["reason"] = "value_at_jump_point_not_real"
+                return None, ev
+            hit, jev = _one_sided_test(f, var, c, fc, sl, sr, is_max, timeout)
+            ev.setdefault("jump_tests", []).append(jev)
+            if hit is None:
+                ev["reason"] = jev.get("reason", "jump_test_undecided")
+                return None, ev
+            if hit:
+                extrema.append((c, fc))
+            continue
         if is_max and sl > 0 and sr < 0:
             extrema.append((c, sp.simplify(f.subs(var, c))))
         if (not is_max) and sl < 0 and sr > 0:

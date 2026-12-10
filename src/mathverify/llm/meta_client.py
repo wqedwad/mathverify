@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from .base import LLMResponse, LLMError, LLMCreditError, LLMAuthError, extract_json, cost_usd
+from .base import LEDGER, cacheable, LLMResponse, LLMError, LLMCreditError, LLMAuthError, extract_json, cost_usd
 from .cache import LLMCache, default_cache
 
 __all__ = ["MetaClient"]
@@ -127,6 +127,7 @@ class MetaClient:
                     resp.parsed = extract_json(resp.text)
                 except Exception:
                     pass
+            LEDGER.add(resp)
             return resp
         text, payload, err = "", None, None
         stream = self.stream
@@ -183,7 +184,11 @@ class MetaClient:
                            output_tokens=out_tok, cost_usd=cost_usd(served, in_tok, out_tok), latency_ms=latency,
                            cached=False, stop_reason=stop, request_id=(payload or {}).get("id"),
                            meta={"effort": effort, "tag": tag, "streamed": stream})
-        self.cache.put(key, {"provider": self.provider, "model": self.model, "tag": tag,
-                             "request": {k: v for k, v in body.items() if k != "stream"},
-                             "response": {k: getattr(resp, k) for k in LLMResponse.__dataclass_fields__ if k != "cached"}})
+        LEDGER.add(resp, self.model)
+        if resp.model != self.model:
+            resp.meta["served_model_mismatch"] = True
+        if cacheable(resp, self.model):
+            self.cache.put(key, {"provider": self.provider, "model": self.model, "tag": tag,
+                                 "request": {k: v for k, v in body.items() if k != "stream"},
+                                 "response": {k: getattr(resp, k) for k in LLMResponse.__dataclass_fields__ if k != "cached"}})
         return resp

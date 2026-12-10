@@ -33,6 +33,7 @@ from ..equiv import _equals_false_stands, answers_equivalent
 from ..equiv.numeric import (NONREAL, certified_sign, is_number_expr, num_equal, read_tolerance, to_mp,
                              within_tolerance)
 from ..equiv.random_point import random_point_equal
+from ..continuity import continuous_where_real
 from ..equiv.sets import scalar_equal
 from ..sandbox import run as sb_run
 from .base import Ctx, Timer, result, unknown, parse_or_unknown, condition_not_applied, tolerance_window
@@ -1991,8 +1992,9 @@ def _claim_undefined_at(claim_conds, nowhere, claimed, var, p) -> bool | None:
 
 
 def _continuous_where_defined(e) -> bool:
-    """Is `e` built of operations continuous on the interior of their domain (see `strict_at`)?"""
-    return all(n.is_Atom or isinstance(n, (sp.Add, sp.Mul, sp.Pow) + _CONTINUOUS) for n in sp.preorder_traversal(e))
+    """Is `e` built of operations continuous on the interior of their domain (`continuity.continuous_where_real`,
+    the verifier's one allow list)?"""
+    return continuous_where_real(e)
 
 
 def _abs_factor(f, u):
@@ -3275,9 +3277,8 @@ def task_region(ctx: Ctx, conds, var, window=None, region=None) -> tuple[sp.Set,
     return region, loose
 
 
-# functions continuous on the interior of their domain (SymPy's acot jumps at 0, floor and the like jump anywhere)
-_CONTINUOUS = (sp.sin, sp.cos, sp.tan, sp.cot, sp.sec, sp.csc, sp.asin, sp.acos, sp.atan, sp.sinh, sp.cosh, sp.tanh,
-               sp.coth, sp.asinh, sp.acosh, sp.atanh, sp.exp, sp.log, sp.Abs, sp.Max, sp.Min)
+# functions continuous on the interior of their domain: `continuity.CONTINUOUS_FUNCS`, one list for the verifier
+# (SymPy's acot jumps at 0, floor and the like jump anywhere; DECISIONS §95)
 
 
 def strict_at(c, var, p) -> bool:
@@ -3290,9 +3291,8 @@ def strict_at(c, var, p) -> bool:
     if getattr(c, "free_symbols", set()) != {var}:
         return False
     u = c.lhs - c.rhs
-    for n in sp.preorder_traversal(u):
-        if not (n.is_Atom or isinstance(n, (sp.Add, sp.Mul, sp.Pow) + _CONTINUOUS)):
-            return False
+    if not continuous_where_real(u):
+        return False
     try:
         sg = certified_sign(u.subs(var, p))
     except Exception:  # noqa: BLE001
@@ -3411,9 +3411,8 @@ def _strict_for_every(c, var, x0) -> bool:
     if not isinstance(c, (Ne, sp.StrictGreaterThan, sp.GreaterThan, sp.StrictLessThan, sp.LessThan)):
         return False
     u = c.lhs - c.rhs
-    for n in sp.preorder_traversal(u):
-        if not (n.is_Atom or isinstance(n, (sp.Add, sp.Mul, sp.Pow) + _CONTINUOUS)):
-            return False
+    if not continuous_where_real(u):
+        return False
     try:
         v = sp.simplify(u.subs(var, x0))
     except Exception:  # noqa: BLE001

@@ -245,6 +245,11 @@ def _one_side(expr, var, point, d, timeout) -> tuple[str, Any, dict[str, Any]]:
     return "UNKNOWN", v, ev
 
 
+
+
+# the classification of a one-sided limit, for the other certificates (extremum's jump test, SS2-YO-1)
+one_sided_limit = _one_side
+
 def classify_limit(expr, var, point, side: str | None = None, timeout: float = 8.0,
                    conds=None) -> dict[str, Any]:
     """Return {"kind": VAR|INF|DNE|UNKNOWN, "value", "left", "right", ...}.
