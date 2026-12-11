@@ -152,9 +152,9 @@ onaylanabilir ama etiketlidir: o CORRECT yalnız cevabın doğruluğudur.
 | `eq` | Bu bağıntı, problemin bilinmeyenleri için öncüller altında geçerlidir | Öncülleri (IR verileri + önceki `eq` iddiaları + dalın `case` varsayımları) sağlayan ve alan içindeki bir noktada iddia **yanlışsa** REDDEDİLİR. Özdeşlikler (`sin(3x) = 3 sin x`) rastgele noktalarla sınanır. |
 | `compute` | `lhs = rhs` biçiminde bir hesap: türev, integral, limit, toplam, aritmetik | `lhs` CAS ile hesaplanır, `rhs` ile alan-farkında karşılaştırılır; fark varsa REDDEDİLİR. `Limit(...)` iki yönlü sınıflandırılır (E6). Belirsiz integral türev sertifikasıyla (E8). |
 | `case` | Durum varsayımı ("2x − 3 = 5 olsun") | Denetlenmez; bu adıma `from` ile bağlanan sonraki adımlarda öncül olarak kullanılır. |
-| `assert` | Tanım kümesi / kısıt hatırlatması | Kararı etkileyecek biçimde denetlenmez. İddia yazılmışsa yalnız okunur (aşağıda *Yan iddialar*). |
+| `assert` | Tanım kümesi / kısıt hatırlatması | Kararı etkileyecek biçimde denetlenmez. İddia yazılmışsa yalnız okunur (aşağıda *Yan iddialar*); tanım kümesi hatırlatması kural 7’ye göre doğrulanmış ya da kısıt sayılabilir. |
 | `note` | Düz yazı, açıklama | Aynı: iddiasız not düz yazıdır; iddialı not yalnız okunur. |
-| `conclude` | Sonuç bildirimi ("teğet y = 2x − 1", "cevap C") | Aynı; nihai cevap sertifikalarla sınanır. Cevabı söyleyen `conclude`, cevap sertifikalıysa doğrulanmış sayılır. |
+| `conclude` | Sonuç bildirimi ("teğet y = 2x − 1", "cevap C") | Aynı; nihai cevap sertifikalarla sınanır. Cevabı söyleyen `conclude`, cevap sertifikalıysa doğrulanmış sayılır; cevabın başka yazımları kural 7’de. |
 
 Kurallar:
 
@@ -182,6 +182,27 @@ Kurallar:
    varsayımı ya da elenen bir adayı tutuyor olabilir). Karara bağlanamayan yan iddia `argument`'ı
    `partly_read` yapar. Elenen adayı (`x = 4 olsun`) iddia olarak nota yazmayın: `case` kullanın ya da
    düz yazıda bırakın.
+7. **Okunan yan iddia biçimleri** (DECISIONS §101.9). `eq` okumasının karara bağlayamadığı yan iddia
+   şu biçimlerde ayrıca okunur; hiçbiri öncül olmaz, hiçbiri kendi başına çürütme sayılmaz:
+   - *Tanım kümesi hatırlatması*: tek bir IR değişkeninde eşitsizlik ya da `!=` (ya da bunların
+     `&`'i), örn. `assert x > 0`, `assert x != 2`. IR'ın o değişken için bildirdiği bölge (tanım
+     kümesi, yazılı koşullar, görev aralığı) iddiayı gerektiriyorsa **doğrulanmış** sayılır. Değişken
+     bir işlecin bağlı değişkeniyse (limit, türev, belirsiz/belirli integral, ekstremum, teğet) ve
+     hatırlatma yalnız işlenenin tanımsız olduğu noktaları ya da limitte limit noktasından uzak
+     noktaları dışarıda bırakıyorsa **kısıt** (`restriction`) sayılır: okunmamış değildir ama
+     doğrulanmış da değildir, cevabı söyleyen adım (çapa) olamaz. Problemin gerektirmediği durum
+     kısıtı (`x**2`'nin ilkelinde `x > 0`, iki yönlü limitte `x > 2`) ve IR'da olmayan sembolle
+     (`AC > 0`) yazılan hatırlatma okunmamış kalır: kısıt `case` adımıdır, iddia değil.
+   - *Cevabın yeniden yazılması* (`conclude`): küme/aralık cevabı görev değişkeninde bir koşul olarak
+     (`x in Interval(3, oo)`, `Contains(x, ...)`, `(x < -2) | (x >= 1)`) ya da değersiz bir adın
+     üyeliği olarak (`L in {1, 3}`); değer cevabı `ad = değer` olarak, ad IR'da değeri olmayan bir ad
+     (`S`, `C`, `L`, `AC`), bu adların demeti ya da görevin kendi nesnesi (`evaluate`'in ifadesi)
+     olmak üzere. Derece işareti yalnız hedefi açı olan sentetik geometride düz sayı okunur (`C =
+     70°`); başka her yerde derece işaretli yazım cevabı yeniden yazmış sayılmaz, radyan yazımı da
+     derece cevabına eşit sayılmaz. Değersiz bir ada sayısal cevaptan farklı değer bağlayan sonuç
+     (`L = 25`, cevap 16) okunmamış kalır. Yeniden yazım yalnız cevap sertifikalıysa doğrulanmış sayılır.
+   - *Hesap içeren yan iddia* (`Integral(...) = ...`, `Limit(...) = ...`): `eq` okuması karara
+     bağlayamazsa `compute` adımı gibi okunur; yanlışsa çürür (UNKNOWN).
 
 ## Yol b (dış çözüm)
 

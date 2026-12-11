@@ -2037,7 +2037,14 @@ ASIDE_KINDS = ("note", "assert", "conclude")
 # states the claimed answer itself (a `conclude`, or an equation that defines the task's object, the tangent
 # `y - 1 = 2*(x - 1)`); it counts as verified only when the answer is certified, which the verifier decides later.
 ACCOUNTS = ("V", "DEF", "ASSUME", "PROSE", "V_ASIDE", "ASIDE_REFUTED", "ASIDE_UNREAD", "UNREAD", "REFUTED",
-            "STATES_ANSWER")
+            "STATES_ANSWER", "RESTRICT")
+# DECISIONS §101.9. RESTRICT: a domain reminder (`assert x > 0`) that is no consequence of what the IR declares about its
+# variable, but excludes only points the task never reads: where the task's own operand (the limit's expression, the
+# integrand, f) has no value, or, for a limit, points away from the limit point. It claims nothing about the problem
+# that could be false there, so it is not unread; it is no verified claim either (`x > 3` for x -> oo is false at
+# x = 1), so it never counts as one and never anchors. A reminder that restricts anything else (a case restriction the
+# problem does not imply) stays unread, or refuted when a premise point violates it.
+RESTRICTION = "restriction"
 _ACCEPTED_SKIPS = ("solver_definition", "states_a_task_object", "choice_of_a_free_symbol")
 _DEFINITIONAL = "definitional_claim_introduces_unconstrained_symbols"
 # the shape `answers_equivalent` compares an answer of each kind under; the other kinds (dne, none, infinite,
@@ -2065,6 +2072,8 @@ def step_account(entry: dict, answer_certified: bool | None) -> str:
             return "ASIDE_REFUTED"
         if read == "accepted":
             return "DEF"
+        if read == RESTRICTION:
+            return "RESTRICT"
         if read == "states_the_answer":
             return "STATES_ANSWER" if answer_certified is None else "V_ASIDE" if answer_certified else "ASIDE_UNREAD"
         return "ASIDE_UNREAD"
@@ -2107,6 +2116,89 @@ def _claim_value_set(c):
     except Exception:  # noqa: BLE001 - no set read
         return None
     return None
+
+
+# DECISIONS §101.9: the task kinds whose variable is bound by the task's own operator, with the parameter that holds the
+# operand. Only there can a reminder be a restriction (RESTRICT): elsewhere the variable is the problem's unknown, whose
+# domain (`Ctx.domain_for`) already holds the problem's written conditions, so a reminder about it is a consequence of
+# the IR or it is not read.
+_BOUND_OPERAND = {"limit": "expr", "derivative": "f", "antiderivative": "integrand", "definite_integral": "integrand",
+                  "extremum": "f", "tangent_line": "f"}
+_REMINDER_RELATIONS = (sp.StrictLessThan, sp.LessThan, sp.StrictGreaterThan, sp.GreaterThan, sp.Unequality)
+# a call of a computing operator in an aside's text: such an aside is read as a `compute` step when the `eq` reading
+# leaves it undecided (§101.9)
+_CALCULUS_CALL = re.compile(r"(?<![\w.])(Integral|Derivative|Limit|Sum|Product|integrate|diff|limit|summation)\s*\(")
+
+
+def _is_reminder(c) -> bool:
+    """A domain reminder: an inequality or `!=`, or a chain (And) of them. An equation is a claim, never a reminder."""
+    if isinstance(c, And):
+        return bool(c.args) and all(isinstance(a, _REMINDER_RELATIONS) for a in c.args)
+    return isinstance(c, _REMINDER_RELATIONS)
+
+
+def _reminder_reading(cond, var, domain, window: list, natural: list | None, point, side,
+                      written: list = ()) -> str | None:
+    """Sandboxed (it solves): how the reminder `cond`, on `var` alone, stands to the task (DECISIONS §101.9).
+
+    'entailed': it holds at every point of the region the IR declares for `var` (its domain, `Ctx.domain_for`, cut to
+    the task's interval `window`), and that region is not empty: a consequence of the IR, like a verified `eq` step.
+    'restriction': `natural` (the definedness conditions of the task's operand, as written) is given, and inside that
+    region the reminder fails only where the operand has no value (`point` None); for a limit at `point` (from `side`,
+    '+', '-' or None for both) it fails at no point of the operand's domain near `point`, and the points it keeps still
+    approach `point` (a restriction that empties the neighbourhood restricts nothing the limit reads: vacuous, not
+    read). `written`: the conditions under which the reminder, read as written, has a value (`_written_relations`);
+    it holds only where they do (principle 12: SymPy's solution set of `1/x != 0` is all of ℝ, 0 included, where the
+    text has no value). None otherwise; a set that is not solved exactly decides nothing (`Ctx.condition_set`)."""
+    held = Ctx.condition_set(cond, var)
+    if held is None:
+        return None
+    for c in written:
+        part = Ctx.condition_set(c, var)
+        if part is None:
+            return None
+        held = sp.Intersection(held, part)
+    region = domain
+    for w in window:
+        part = Ctx.condition_set(w, var)
+        if part is None:
+            return None
+        region = sp.Intersection(region, part)
+    if region.is_empty is False and region.is_subset(held) is True:
+        return "entailed"
+    if natural is None:
+        return None
+    reach = region
+    for c in natural:
+        part = Ctx.condition_set(c, var)
+        if part is None:
+            return None
+        reach = sp.Intersection(reach, part)
+    if point is None:
+        return "restriction" if reach.is_empty is False and reach.is_subset(held) is True else None
+    bad, good = sp.Complement(reach, held), sp.Intersection(reach, held)
+    if point in (sp.oo, -sp.oo):
+        up = point == sp.oo
+        far = (lambda s_: s_.sup) if up else (lambda s_: s_.inf)
+        bad_ok = bad.is_empty is True or sp.sympify(far(bad)).is_finite is True
+        return "restriction" if bad_ok and good.is_empty is False and far(good) == point else None
+    if not (getattr(point, "is_real", None) and point.is_finite):
+        return None
+    approached = False
+    for s_ in (("+", "-") if side not in ("+", "-") else (side,)):
+        half = sp.Interval.open(point, sp.oo) if s_ == "+" else sp.Interval.open(-sp.oo, point)
+        b, g = sp.Intersection(bad, half), sp.Intersection(good, half)
+        edge = (lambda x_: x_.inf) if s_ == "+" else (lambda x_: x_.sup)
+        if not (b.is_empty is True or (sp.sympify((edge(b) - point) * (1 if s_ == "+" else -1))).is_positive is True):
+            return None
+        if g.is_empty is False and sp.sympify(edge(g) - point).is_zero is True:
+            approached = True
+    return "restriction" if approached else None
+
+
+def _condition_value_set(cond, var):
+    """Sandboxed: `Ctx.condition_set` of a condition on `var` alone (None when it is not solved exactly)."""
+    return Ctx.condition_set(cond, var)
 
 
 def _solver_text(text: str) -> str:
@@ -3623,6 +3715,7 @@ def _coverage(per_step: list, read_claims: dict, anchor_of, solution) -> dict[st
     return {"unread": [e["id"] for e, a in zip(per_step, accounts) if a in ("UNREAD", "ASIDE_UNREAD")],
             "aside_refuted": [e["id"] for e, a in zip(per_step, accounts) if a == "ASIDE_REFUTED"],
             "states_answer": [e["id"] for e, a in zip(per_step, accounts) if a == "STATES_ANSWER"],
+            "restrictions": [e["id"] for e, a in zip(per_step, accounts) if a == "RESTRICT"],
             "anchors": anchors,
             "n_claims": sum(1 for s in solution.steps if s.claim.strip())}
 
@@ -3850,6 +3943,179 @@ def check_steps(ir, solution, ctx: Ctx):
             return any(equivalent_to(side, want, shape) for side in (claim.lhs, claim.rhs)
                        if not (closed and shape in ("scalar", "count") and side.free_symbols))
 
+        def read_reminder(st) -> tuple[str, str, Any] | None:
+            """§101.9: (read, reason, claim) of an aside whose claim is a domain reminder (an inequality or `!=`, or a
+            chain of them) on ONE symbol the problem declares, when the `eq` reading left it undecided. `verified` when
+            the region the IR declares for the symbol entails it; RESTRICTION when, for the variable bound by the task's
+            own operator, it excludes only points the task never reads (`_reminder_reading`); a `conclude` is never a
+            restriction. None otherwise: the aside stays unread. Undeclared symbols are never read here."""
+            try:
+                claim = _parse_claim(st.claim, ctx.ns)
+            except Exception:  # noqa: BLE001 - an undeclared symbol or a malformed text: no reminder about the problem
+                return None
+            if not _is_reminder(claim) or len(claim.free_symbols) != 1:
+                return None
+            var = next(iter(claim.free_symbols))
+            if ctx.ns.get(var.name) is not var:
+                return None
+            p = ir.task.params or {}
+            natural, point, side = None, None, None
+            if st.kind != "conclude" and ir.task.kind in _BOUND_OPERAND and ctx.ns.get(p.get("var", "x")) is var:
+                from ..certify.domain import written_definedness
+                src = p.get(_BOUND_OPERAND[ir.task.kind])
+                if isinstance(src, str):
+                    conds, nowhere = written_definedness(src, ctx.ns)
+                    if not nowhere and all(getattr(c, "free_symbols", set()) <= {var} for c in conds):
+                        natural = list(conds)
+                if natural is not None and ir.task.kind == "limit":
+                    point = ctx.expr(str(p.get("to")))
+                    side = p.get("side") if p.get("side") in ("+", "-") else None
+            written = _written_relations(st.claim, ctx.ns)
+            if any(getattr(c, "free_symbols", set()) - {var} for c in written):
+                return None
+            r = sb_run("mathverify.steps.deterministic:_reminder_reading", claim, var, ctx.domain_for(var),
+                       [w for w in window if w.free_symbols == {var}], natural, point, side, written,
+                       timeout=ctx.timeout)
+            if not r.ok or r.value is None:
+                return None
+            if r.value == "entailed":
+                return "verified", "reminder_entailed_by_the_declared_domain", claim
+            return (RESTRICTION, "reminder_holds_near_the_limit_point" if point is not None
+                    else "reminder_implied_by_the_operand_domain", None)
+
+        def answer_name(name: str) -> bool:
+            """§101.9: whether `name` has no value in the claim namespace (undeclared, SymPy's registry `S`, a function
+            such as `C`): `name = v` then says nothing but v. A declared variable or a constant (`pi`, `E`) has one."""
+            from ..normalize.parse import parse_expr_str
+            try:
+                v = parse_expr_str(name, ctx.claim_ns())
+            except (ParseError, sp.SympifyError):
+                return True
+            return not isinstance(v, sp.Basic)
+
+        def restates_answer(text: str) -> bool:
+            """§101.9: whether a `conclude` restates the solver's own claimed answer in another notation, compared as
+            `states_answer` compares (claim namespace, the payload never rewritten, only the claimed answer):
+            - set or interval answer: a condition on the task's variable whose exact solution set is the answer
+              (`x in Interval(3, oo)`, `Contains(x, S)`, `(x < -2) | (x >= 1)`, `Or(Eq(x, a), Eq(x, b))`, `x = 5`),
+              or the membership of a name with no value in the answer set (`L in {1, 3}`);
+            - value, expression or count answer: `lhs = v` with v equivalent to the answer, where lhs is a name with no
+              value, a tuple of such names, or the task's own object (`evaluate`'s expression, `unknown_of_interest`)
+              written as the IR writes it. A degree mark is read as the plain number only where the task's target is
+              an angle of `synthetic_geometry` (angle() is in degrees there, `geometry_numeric`); anywhere else a
+              degree mark on either side restates nothing.
+            It counts as verified only when the answer is certified (`step_account`), like `states_answer`."""
+            ca = solution.claimed_answer
+            shape = _ANSWER_SHAPES.get(ca.kind)
+            t = str(text or "").strip()
+            if shape is None or ca.payload in (None, "") or not t or ca.kind == "equation":
+                return False
+            token = _deadline.set(time.monotonic() + _COMPARE_TIMEOUT)
+            try:
+                cns = ctx.claim_ns()
+                if ca.kind in ("set", "interval"):
+                    got = restated_set(t, cns)
+                    want = parse_answer(ca.kind, ca.payload, cns)
+                    return isinstance(got, sp.Set) and not got.free_symbols and isinstance(want, sp.Set) \
+                        and equivalent_to(got, want, "set")
+                pair = restated_value(t, cns, str(ca.payload))
+                if pair is None:
+                    return False
+                a, b = parse_answer(ca.kind, pair[0], cns), parse_answer(ca.kind, pair[1], cns)
+                calc = (sp.Integral, sp.Derivative, sp.Limit, sp.Sum, sp.Product)
+                if a is None or b is None or any(getattr(x, "has", None) and x.has(*calc) for x in (a, b)):
+                    return False
+                return equivalent_to(a, b, shape)
+            except _OutOfTime:
+                return False
+            except Exception:  # noqa: BLE001 - not read as the answer
+                return False
+            finally:
+                _deadline.reset(token)
+
+        def contradicts_answer(text: str) -> bool:
+            """§101.9: whether a `conclude` binds a name with no value to a number other than the claimed value or
+            count answer (both sides numbers, compared exactly as `restates_answer` compares)."""
+            ca = solution.claimed_answer
+            shape = _ANSWER_SHAPES.get(ca.kind)
+            t = str(text or "").strip()
+            if ca.kind not in ("value", "count") or shape is None or ca.payload in (None, "") or not t:
+                return False
+            token = _deadline.set(time.monotonic() + _COMPARE_TIMEOUT)
+            try:
+                cns = ctx.claim_ns()
+                pair = restated_value(t, cns, str(ca.payload))
+                if pair is None:
+                    return False
+                a, b = parse_answer(ca.kind, pair[0], cns), parse_answer(ca.kind, pair[1], cns)
+                if not all(isinstance(x, sp.Expr) and x.is_number for x in (a, b)):
+                    return False
+                return not equivalent_to(a, b, shape)
+            except _OutOfTime:
+                return False
+            except Exception:  # noqa: BLE001 - nothing read: the definition stands
+                return False
+            finally:
+                _deadline.reset(token)
+
+        def restated_set(t: str, cns: dict):
+            """The set a `conclude` text names (see `restates_answer`), or None."""
+            from ..normalize.parse import parse_set_str, read_condition
+            m = re.fullmatch(r"Contains\(\s*([A-Za-z_]\w*)\s*,(.*)\)", t, re.S)
+            if m is not None:
+                t = f"{m.group(1)} in {m.group(2).strip()}"
+            m = re.fullmatch(r"([A-Za-z_]\w*)\s+in\s+(.+)", t, re.S)
+            if m is not None and answer_name(m.group(1)):
+                return parse_set_str(m.group(2), cns)
+            p = ir.task.params or {}
+            var = ctx.ns.get(p["var"]) if isinstance(p.get("var"), str) else None
+            if not isinstance(var, sp.Symbol):
+                named = [ctx.ns.get(v.name) for v in getattr(ctx.ir, "vars", ()) or ()]
+                var = named[0] if len(named) == 1 and isinstance(named[0], sp.Symbol) else None
+            if var is None:
+                return None
+            cond = read_condition(t, cns)
+            if getattr(cond, "free_symbols", None) != {var}:
+                return None
+            r = sb_run("mathverify.steps.deterministic:_condition_value_set", cond, var, timeout=ctx.timeout)
+            return r.value if r.ok else None
+
+        def restated_value(t: str, cns: dict, payload: str) -> tuple[str, str] | None:
+            """(the value's text, the payload's text) of `lhs = v` (see `restates_answer`), degree marks resolved; or
+            None when the text is no such restatement."""
+            from ..certify.geometry_numeric import has_degree_mark, strip_degree_marks
+            from ..normalize.parse import parse_expr_str
+            if t.count("=") != 1 or any(op in t for op in ("<=", ">=", "!=", "==")):
+                return None
+            lhs, rhs = (s_.strip() for s_ in t.split("="))
+            if not lhs or not rhs:
+                return None
+            m = re.fullmatch(r"\(\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)\s*\)|([A-Za-z_]\w*)", lhs)
+            names = ([n.strip() for n in m.group(1).split(",")] if m.group(1) else [m.group(2)]) if m else []
+            if not (names and all(answer_name(n) for n in names)):
+                p = ir.task.params or {}
+                objs = [p["expr"]] if ir.task.kind == "evaluate" and isinstance(p.get("expr"), str) else []
+                uoi = getattr(ctx.ir, "unknown_of_interest", None)
+                objs += [uoi] if isinstance(uoi, str) else []
+                try:
+                    left = parse_expr_str(lhs, cns)
+                except Exception:  # noqa: BLE001 - no object read
+                    return None
+                ok = False
+                for o in objs:
+                    try:
+                        ok = ok or parse_expr_str(o, cns) == left
+                    except Exception:  # noqa: BLE001 - an object written in prose names nothing here
+                        continue
+                if not ok:
+                    return None
+            if has_degree_mark(rhs) or has_degree_mark(payload):
+                target = str((ir.task.params or {}).get("target", ""))
+                if not (ir.task.kind == "synthetic_geometry" and "angle(" in target):
+                    return None
+                rhs, payload = strip_degree_marks(rhs), strip_degree_marks(payload)
+            return rhs, payload
+
         def read_aside_claim(st) -> tuple[str, str | None, Any]:
             """(read, reason, the claim as read) of a claim written under note/assert/conclude, at its position, with
             the premises an `eq` step would get there. Verify-only: it changes no state of the loop (premise pool,
@@ -3894,6 +4160,22 @@ def check_steps(ir, solution, ctx: Ctx):
                 return "undecided", "solution_time_budget_exceeded", None
             status, ev, why, chosen, _pt, _bd, sb_failed, claim = check_claim(
                 st.id, "eq", claim, text, ctx.ns, my_cases, my_case_ids, left)
+            if status not in ("verified", "refuted") and redefines is None and text == st.claim \
+                    and _CALCULUS_CALL.search(st.claim) \
+                    and (ev.get("reason") if isinstance(ev, dict) else None) not in _ACCEPTED_SKIPS:
+                # §101.9: a claim that computes (an antiderivative, a sum, a limit) and that the `eq` reading left
+                # undecided is read as the `compute` step it is, with the same verify-only discipline: a computing
+                # operator is unevaluated in the step namespace, so its value is the CAS's, compared as a compute
+                # step's (`Integral(log(x), x) = x*log(x) - x` by the derivative certificate, E8)
+                step_ns = _step_namespace(ctx.ns)
+                try:
+                    as_computed = _parse_claim(st.claim, step_ns)
+                except Exception:  # noqa: BLE001 - no computation read: the `eq` reading stands
+                    as_computed = None
+                if as_computed is not None and _is_relation(as_computed):
+                    got = check_claim(st.id, "compute", as_computed, st.claim, step_ns, my_cases, my_case_ids, left)
+                    if got[0] in ("verified", "refuted") and got[2] is None:
+                        status, ev, why, chosen, _pt, _bd, sb_failed, claim = got
             not_run = _check_not_run(status, ev, sb_failed)
             if not_run:
                 step_flags.add(not_run)
@@ -3921,9 +4203,28 @@ def check_steps(ir, solution, ctx: Ctx):
                     read, why, claim = read_aside_claim(st)
                 except Exception as e:  # noqa: BLE001 - an aside that crashed its reading is unread, the layer stands
                     read, why, claim = "undecided", f"checker_exception: {type(e).__name__}: {str(e)[:120]}", None
-                if read not in ("verified", "refuted", "accepted") and st.kind == "conclude" \
-                        and states_answer(st.claim):
+                if read in ("undecided", "not_a_relation"):
+                    # §101.9: a domain reminder the `eq` reading could not decide, read against what the IR declares
+                    try:
+                        rem = read_reminder(st)
+                    except _OutOfTime:
+                        raise
+                    except Exception:  # noqa: BLE001 - not read as a reminder: the `eq` reading stands
+                        rem = None
+                    if rem is not None:
+                        read, why, claim = rem
+                if read not in ("verified", "refuted", "accepted", RESTRICTION) and st.kind == "conclude" \
+                        and (states_answer(st.claim) or restates_answer(st.claim)):
                     read = "states_the_answer"
+                elif read == "accepted" and st.kind == "conclude":
+                    # §101.9: a conclusion that binds a name with no value (`L = 3`, `AC = 13`) was a definition and
+                    # said nothing; it is the answer restated when its value is the claimed answer, and a conclusion
+                    # that contradicts the claimed scalar answer (`L = 25` beside 16) is left unread, never a
+                    # definition that lets the argument pass
+                    if restates_answer(st.claim):
+                        read = "states_the_answer"
+                    elif contradicts_answer(st.claim):
+                        read, why = "undecided", "conclusion_contradicts_the_answer"
             finally:
                 spent = time.monotonic() - t0
                 aside_spent += spent

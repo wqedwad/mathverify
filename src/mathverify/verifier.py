@@ -1293,7 +1293,8 @@ def argument_status(layers: list[LayerResult], flags: list[str],
     refuted when read, a step's check timed out, a symbol was never tied, or path B downgraded steps (`extra_gaps`).
     Otherwise `reaches_answer` when a verified claim states the claimed answer (an anchor), `claims_verified` when
     none does, `answer_only` when nothing was there to read. The anchor is a descriptor, not a gate: one filler line
-    makes one (design P2 §4)."""
+    makes one (design P2 §4). A domain reminder read as a restriction (account RESTRICT, DECISIONS §101.9) counts
+    neither way: it leaves nothing unread, verifies nothing and is never an anchor."""
     gaps: set[str] = {str(g.value if isinstance(g, ArgumentGap) else g) for g in extra_gaps}
     step = next((la for la in reversed(layers) if la.layer == "steps.refute"), None)
     if step is None:
