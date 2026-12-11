@@ -925,3 +925,40 @@ kopyasında koşuldu); geri kalanlar orada da geçen kontrol ve sınır testleri
 8. *Kapanmayan.* (a) Lean ekranı REPL'de doğrulanmadı. (b) Karmaşık açılımın kendisi gerçel bilinmeyenlerle okunmuyor
    (madde 2, kapsama). (c) Üyelik çatışması kümeleri `parse_set_str` ile okuyabildiği kadar karşılaştırır; okunamayan
    küme çatışma sayılır (kapalı başarısız), bu yüzden doğru ama alışılmadık yazılmış iki üyelik UNKNOWN olabilir.
+
+## §107 — ÖSYM şekilsiz örneklemi: kapsam neden düşük, ve çalıştırma kaydına gerekçe (12 Aralık 2026)
+
+*Düzeltme (12 Aralık 2026):* §106 başlığındaki "Commit'lenmedi" artık geçerli değil; §106 `9a63534` ile dala girdi.
+
+1. *Ölçüm (bilgisayarda, `af39af6`, `anthropic_only`, Opus 5.5 çıkarım / Fable 5.2 ikinci yargıç).* 2025–2026
+   TYT/AYT'nin 96 şekilsiz sorusundan `--sample auto` katmanlı 39'unu seçti. Ölçülen 34, doğrulayıcı altyapısı
+   yüzünden ölçüm dışı 5 (bir `cas_timeout`, dördü bütün şıklarda `layer_exception`). IR kabul 29/34; **C 15/34 = 0,441
+   [0,272; 0,621]**, C | kabul 15/29; **q 0/29 [0; 0,119]**; yanlış şık CORRECT öğe düzeyinde 0/29, şık düzeyinde 0/116.
+   Harcama 12,22 $ (soru başı 0,313 $); kalibrasyonla birlikte bu ölçümün harcama dosyası 14,13 $. Sorular ve anahtar
+   depo dışında kalır; bu madde yalnız sayı taşır.
+2. *"Doğrulayıcı aşırı temkinli" sınandı ve tutmadı.* (a) Anahtarı UNKNOWN kalan 14 öğenin 13'ünde beş şıkkın beşi de
+   UNKNOWN; yalnız birinde dört yanlış şık INCORRECT, anahtar UNKNOWN (`ir_incomplete`). Temkin bir eşik olsaydı yanlış
+   şıklar elenip anahtar beklerdi; burada öğe bütünüyle okunamıyor. (b) UNKNOWN'lar görev türüne göre kümelenmiyor:
+   14'ün 12'si `evaluate`, CORRECT 15'in 13'ü de `evaluate`. Ayırıcı, ifadenin içindeki yapı: `z3_unsupported` 6 (hepsi
+   AYT), `completeness_uncertified` 5, IR'ın kendi tutarlılık bayrakları (`ir_incomplete`, `ir_inconsistent`) 4 öğe,
+   `problem_definedness_undecided` 2, `unsupported_task_kind` (`proof`) 1. (c) Gevşetme sondası (atılan dal): çözüm
+   kümesi tamlığı ve tekillik denetimleri kapatılınca sentetik eksik kök şıklarında yeni CORRECT gelmedi, üç doğru
+   INCORRECT UNKNOWN'a döndü (katman çatışması). `z3_unsupported` karar verilmiş şıklarda da görülür: bayrak bir güven
+   eşiği değil, bir katmanın çekilmesidir.
+3. *Değerlendirme kümesi gerçek sınavdan kolay.* El IR'ıyla answer-only C 82/85 (11 Aralık); Eylül çıkarımının IR'larıyla
+   (`f3_results.json`, 64 kabul) görev türü 64/64 el IR'ıyla aynı ve 63/64 karar. Çıkarım kümede türü bozmuyor; ÖSYM
+   örnekleminde düşüş, kümenin doğrulayıcıyla birlikte yazılmış olmasından (seçim yanlılığı) **[çıkarım]**. Kapsam
+   iddiaları bundan sonra gerçek sınav örnekleminden alıntılanır, değerlendirme kümesinden değil.
+4. *Kayıt açığı ve düzeltmesi.* Sonuç dosyası şık başına yalnız hüküm, bayrak ve karar veren katmanı tutuyordu; UNKNOWN'ın
+   gerekçesi, çökme yeri ve başarısız sandbox çağrısı yazılmıyordu, bu yüzden beş altyapı hatasının ve altı
+   `z3_unsupported`'ın kökü okunamadı. Şimdi `p1_metrics.option_record` her çekilen katmanın adını, gerekçesini
+   (240 karakter) ve bayraklarını (`abstained`), `verifier._run_module` ile adım katmanı çökmenin paket içindeki son üç
+   çerçevesini (`where`, makine yolu atılır), `run_p1.verify_options` başarısız sandbox çağrılarını (`sandbox_failures`)
+   yazar. Bunlar yalnız özel sonuç dosyasına gider; rapor basmaz (IR'dan ifade taşıyabilirler). Test:
+   `tests/test_p1_reasons.py`. Kayıtlı çıkarımlar `MATHVERIFY_LLM_CACHE=replay` ile API'siz yeniden doğrulanabilir
+   (önbellek anahtarı commit'i içermez, çıkarım istemleri `af39af6`'dan beri değişmedi).
+5. *Kapsam için adaylar (tasarım, denenmedi).* (i) Sistemlerde hedefin değer sertifikası: çözüm kümesini tamamlamadan
+   `hedef − c`'nin denklem idealinin radikaline üyeliği (Gröbner); yalnız çözümün varlığı ayrıca gösterilir. En ucuz
+   çürütme: tamlığı kanıtlanamayan sentetik sistemler ve `completeness_uncertified` öğelerinin kayıtlı IR'ları, 0 $.
+   (ii) `z3_unsupported` yapılarının kataloğu (4. maddedeki gerekçelerden) ve köprüye eklenmesi. 0 $. (iii) Çöz, sonra
+   doğrula: takılan öğelerde çözücünün yazılı adımları adım denetimine girer; tahmini 2–4 $, onaya bağlı.

@@ -727,6 +727,9 @@ def verify_options(ir: dict[str, Any], note_flags: list[str]) -> tuple[dict[str,
             res = fuse_layers(layers, extra_flags=flags + list(note_flags), started=t0)
         out[L] = p1_metrics.option_record(res, (time.perf_counter() - t0) * 1000)
         out[L]["infra"] = option_infra(res, list(failed))
+        # the failed sandbox calls themselves (function, error, time-out): what an infrastructure UNKNOWN was
+        out[L]["sandbox_failures"] = [{"fn": f.fn, "error": str(f.error or "")[:240], "timed_out": bool(f.timed_out),
+                                       "ms": round(f.ms), "flags": list(f.flags or [])} for f in failed]
     return out, (time.perf_counter() - t_all) * 1000
 
 

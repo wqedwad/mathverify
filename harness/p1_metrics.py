@@ -142,7 +142,13 @@ def option_record(result, ms: float) -> dict[str, Any]:
             "argument": result.argument.value if getattr(result, "argument", None) is not None else None,
             "decided_by": [l["layer"] for l in layers if l["verdict"] in ("pass", "fail")
                            and not l["layer"].startswith(_NOT_A_CERTIFICATE)],
-            "computed": computed_value(layers), "ms": round(ms)}
+            "computed": computed_value(layers), "ms": round(ms),
+            # why each layer that decided nothing abstained (its reason and, for a crash, where): the per-item cause
+            # of an UNKNOWN; the results file is private (it holds the IR), the report never prints these
+            "abstained": [{"layer": l.layer, "reason": str((l.evidence or {}).get("reason", ""))[:240],
+                           "flags": list(l.flags or []),
+                           **({"where": l.evidence["where"]} if (l.evidence or {}).get("where") else {})}
+                          for l in result.layers if l.verdict == "unknown"]}
 
 
 # ------------------------------------------------------------------------------------------------ per item

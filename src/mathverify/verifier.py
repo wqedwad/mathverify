@@ -2025,7 +2025,7 @@ def _verify_layers(problem_ir: ProblemIR | dict, solution: Solution | dict, seed
             layers.append(check_steps(problem_ir, solution, ctx))
         except Exception as e:  # noqa: BLE001
             layers.append(unknown("steps.refute", f"layer_exception: {type(e).__name__}: {str(e)[:200]}",
-                                  flags=["layer_exception"]))
+                                  evidence={"where": _exception_where(e)}, flags=["layer_exception"]))
 
     return layers, clean_flags
 
@@ -2122,7 +2122,21 @@ def _run_module(name: str, problem_ir: ProblemIR, solution: Solution, ctx) -> La
     except LeakageError:
         raise
     except Exception as e:  # noqa: BLE001
-        return unknown(name, f"layer_exception: {type(e).__name__}: {str(e)[:200]}", flags=["layer_exception"])
+        return unknown(name, f"layer_exception: {type(e).__name__}: {str(e)[:200]}",
+                       evidence={"where": _exception_where(e)}, flags=["layer_exception"])
+
+
+def _exception_where(e: BaseException, depth: int = 3) -> list[str]:
+    """The innermost frames of `e` inside the package, as `path:line in function` (path from `mathverify/`): where a
+    layer crashed, for the run record (a measurement could not tell a bug from a resource limit without it)."""
+    import traceback
+    out = []
+    for fr in traceback.extract_tb(e.__traceback__):
+        f = fr.filename.replace("\\", "/")
+        i = f.rfind("mathverify/")
+        if i >= 0:
+            out.append(f"{f[i:]}:{fr.lineno} in {fr.name}")
+    return out[-depth:]
 
 
 def _option_as_claim(problem_ir: ProblemIR, solution: Solution, ctx, modules: list, certs: list,
