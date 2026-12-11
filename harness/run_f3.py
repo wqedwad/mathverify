@@ -275,6 +275,9 @@ def _run_item(it, args):
         last_rt = (ex.get("rounds") or [{}])[-1].get("roundtrip", {}) if ex else {}
         rec.update({
             "verdict": r.verdict, "confidence": r.confidence, "first_bad_step": r.first_bad_step, "flags": r.flags,
+            # P2: the argument status and the solution-level reading; read by the metrics, never sent to a solver
+            "argument": r.argument.value if r.argument is not None else None,
+            "argument_gaps": list(r.argument_gaps), "solution_verdict": r.solution_verdict,
             "stage": pr.stage, "ir_accepted": bool(ex.get("accepted")), "ir_reason": ex.get("reason"),
             "ir_rounds": len(ex.get("rounds") or []),
             "judge_scores": {f: j.get("score") for f, j in last_rt.get("judges", {}).items()},
@@ -295,6 +298,9 @@ def _run_item(it, args):
                               solution_text=it["solution_text"], use_l4=False, use_l5=False)
             rec["pathb"] = {"verdict": pb.result.verdict, "confidence": pb.result.confidence,
                             "first_bad_step": pb.result.first_bad_step, "flags": pb.result.flags,
+                            "argument": pb.result.argument.value if pb.result.argument is not None else None,
+                            "argument_gaps": list(pb.result.argument_gaps),
+                            "solution_verdict": pb.result.solution_verdict,
                             "answers_agree": (pb.restructure or {}).get("answers_agree"),
                             "downgraded": (pb.restructure or {}).get("downgraded_steps"),
                             "n_steps": len((pb.solution or {}).get("steps") or []),
@@ -582,7 +588,8 @@ def main(argv=None):
                 for f in futs:
                     f.cancel()
             lab = rec["labels"]
-            line = (f"[{k}/{len(items)}] {lab['id']:<18} {lab['cell']} -> {rec.get('verdict'):<9} hand={rec.get('hand_verdict')} "
+            line = (f"[{k}/{len(items)}] {lab['id']:<18} {lab['cell']} -> {rec.get('verdict'):<9} "
+                    f"arg={rec.get('argument')} hand={rec.get('hand_verdict')} "
                     f"ir={rec.get('ir_accepted')} rounds={rec.get('ir_rounds')} scores={rec.get('judge_scores')} "
                     f"kind={rec.get('ir_task_kind')} flags={[f for f in rec.get('flags', []) if f.startswith(('l4','l5','ir_','round'))]} "
                     f"${rec.get('cost_usd', 0):.2f} (toplam ${spent:.2f}) {rec.get('ms', 0)/1000:.0f}s"

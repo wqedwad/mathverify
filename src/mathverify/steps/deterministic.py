@@ -28,7 +28,7 @@ from ..certify.base import Ctx, Timer, result, unknown
 from ..certify.domain import relation_holds_at, in_domain
 from ..equiv import answers_equivalent
 from ..equiv.random_point import sample_points
-from ..normalize.parse import ParseError, parse_relation, UndeclaredSymbolError, _refuse_reversed_ranges
+from ..normalize.parse import ParseError, parse_answer, parse_relation, UndeclaredSymbolError, _refuse_reversed_ranges
 from ..sandbox import run as sb_run
 from ..sandbox.pool import failures as sandbox_failures
 
@@ -2020,6 +2020,94 @@ STEP_CHECK_TIMED_OUT = "step_check_timed_out"
 STEP_SYMBOLS_UNBOUND = "step_symbols_unbound"
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
+# P2 (DECISIONS §101). A claim written under `note`, `assert` or `conclude` was skipped unread (`kind_not_checkable`):
+# a provably false statement written there was approved in 827 of 828 injected variants (design P2 §4, class b). Such
+# a claim is now read verify-only, with the premises an `eq` step would get at its position: it never joins the
+# premise pool, the choices or the solver's definitions, and never counts as a refutation (`n_refuted`), because
+# SOLVER_FORMAT does not make these kinds checked steps and a note may hold a hypothesis ("try x = 4"). One that the
+# step layer refutes when it reads it forbids CORRECT (UNKNOWN, not INCORRECT: ambiguity abstains). On the 280 items
+# no aside is refuted (20 asides with a claim, none refuted), so no verdict moves.
+UNCHECKED_CLAIM_REFUTED = "unchecked_claim_refuted"
+ASIDE_KINDS = ("note", "assert", "conclude")
+
+# The accounting of each step for the argument status (`verifier.argument_status`, design P2 §2). A claim is
+# verified (V, V_ASIDE), refuted (REFUTED, ASIDE_REFUTED), accepted without a check because it claims nothing (DEF: a
+# solver's definition, the problem's own object, the choice of a free symbol), an assumption (ASSUME: a `case`),
+# prose (PROSE: no claim), or unread (UNREAD, ASIDE_UNREAD). STATES_ANSWER: a claim the checkers could not decide that
+# states the claimed answer itself (a `conclude`, or an equation that defines the task's object, the tangent
+# `y - 1 = 2*(x - 1)`); it counts as verified only when the answer is certified, which the verifier decides later.
+ACCOUNTS = ("V", "DEF", "ASSUME", "PROSE", "V_ASIDE", "ASIDE_REFUTED", "ASIDE_UNREAD", "UNREAD", "REFUTED",
+            "STATES_ANSWER")
+_ACCEPTED_SKIPS = ("solver_definition", "states_a_task_object", "choice_of_a_free_symbol")
+_DEFINITIONAL = "definitional_claim_introduces_unconstrained_symbols"
+# the shape `answers_equivalent` compares an answer of each kind under; the other kinds (dne, none, infinite,
+# condition) have no claim that states them as a value, so no anchor is defined for them
+_ANSWER_SHAPES = {"value": "scalar", "expression": "expression", "count": "count", "set": "set", "interval": "set",
+                  "equation": "equation"}
+_UNREAD_SYMBOL_REASONS = ("undeclared_symbol", "redefinition_of_a_solver_symbol")
+
+
+def step_account(entry: dict, answer_certified: bool | None) -> str:
+    """The class of one step entry of `check_steps` (see `ACCOUNTS`), from the entry as it stands: the verifier
+    rewrites statuses after the layer ran (an arg convention, `verifier._convention_steps_unknown`), so the class
+    is computed from the status, never stored as a verdict. `answer_certified`: whether the claimed answer was
+    certified; None while it is not known yet (a claim that states the answer is then STATES_ANSWER)."""
+    kind = entry.get("kind")
+    if kind == "case":
+        return "ASSUME"
+    if kind in ASIDE_KINDS:
+        read = entry.get("read")
+        if read is None:
+            return "PROSE"
+        if read == "verified":
+            return "V_ASIDE"
+        if read == "refuted":
+            return "ASIDE_REFUTED"
+        if read == "accepted":
+            return "DEF"
+        if read == "states_the_answer":
+            return "STATES_ANSWER" if answer_certified is None else "V_ASIDE" if answer_certified else "ASIDE_UNREAD"
+        return "ASIDE_UNREAD"
+    status, reason = entry.get("status"), str(entry.get("reason") or "")
+    ev = entry.get("evidence")
+    ev_reason = str(ev.get("reason") or "") if isinstance(ev, dict) else ""
+    if reason == "no_claim":
+        return "PROSE"
+    if status == "verified":
+        return "V"
+    if status == "refuted":
+        # a claim refuted only at the solver's chosen point is not counted as a refutation (`chosen` in the loop):
+        # it is a claim the layer did not decide
+        return "UNREAD" if entry.get("chosen") else "REFUTED"
+    if status == "skipped" and (reason in _ACCEPTED_SKIPS or ev_reason in _ACCEPTED_SKIPS):
+        return "DEF"
+    if entry.get("states_answer"):
+        return "STATES_ANSWER" if answer_certified is None else "V" if answer_certified else "UNREAD"
+    return "UNREAD"
+
+
+def unread_is_symbol(entry: dict) -> bool:
+    """An unread entry that is unread because it names a symbol nothing defines (or redefines one)."""
+    return str(entry.get("reason") or "").startswith(_UNREAD_SYMBOL_REASONS)
+
+
+def _claim_value_set(c):
+    """{values} of `x = v` / `x = a | x = b`, or the solution set of a one-variable relation; else None."""
+    try:
+        if isinstance(c, Eq) and c.lhs.is_Symbol and not c.rhs.free_symbols:
+            return sp.FiniteSet(c.rhs)
+        if isinstance(c, Or) and all(isinstance(a, Eq) and a.lhs.is_Symbol and not a.rhs.free_symbols
+                                     for a in c.args):
+            return sp.FiniteSet(*[a.rhs for a in c.args])
+        if isinstance(c, sp.Contains) and c.args[0].is_Symbol and isinstance(c.args[1], sp.Set) \
+                and not c.args[1].free_symbols:
+            return c.args[1]
+        if isinstance(c, sp.core.relational.Relational) and len(c.free_symbols) == 1:
+            return c.as_set()
+    except Exception:  # noqa: BLE001 - no set read
+        return None
+    return None
+
 
 def _solver_text(text: str) -> str:
     from ..normalize.parse import _strip_invisible, preclean
@@ -3503,6 +3591,42 @@ def _both_unit_readings(text: str, kind: str, ns: dict[str, Any], ctx: Ctx, stat
                        "withdrawn": ev, "plain_reading": other}
 
 
+def _coverage(per_step: list, read_claims: dict, anchor_of, solution) -> dict[str, Any]:
+    """What was read of the written argument (design P2 §2), recorded on the layer's evidence for
+    `verifier.argument_status`: each entry's account (`step_account`, the answer's certification not known yet) and,
+    on each verified claim, whether it is an anchor (states the claimed answer). The anchor tests share one step's
+    budget: they describe, they decide nothing, and one that did not finish is None."""
+    accounts = [step_account(e, None) for e in per_step]
+    for e, a in zip(per_step, accounts):
+        e["account"] = a
+    anchors: list = []
+    token = _deadline.set(time.monotonic() + _STEP_BUDGET)
+    try:
+        for e, a in zip(per_step, accounts):
+            if a == "STATES_ANSWER":
+                e["anchor"] = True
+                anchors.append(e["id"])
+            elif a in ("V", "V_ASIDE") and e.get("index") in read_claims:
+                e["anchor"] = None
+                try:
+                    e["anchor"] = anchor_of(read_claims[e["index"]])
+                except _OutOfTime:
+                    raise
+                except Exception:  # noqa: BLE001 - no anchor read
+                    e["anchor"] = None
+                if e["anchor"]:
+                    anchors.append(e["id"])
+    except _OutOfTime:
+        pass
+    finally:
+        _deadline.reset(token)
+    return {"unread": [e["id"] for e, a in zip(per_step, accounts) if a in ("UNREAD", "ASIDE_UNREAD")],
+            "aside_refuted": [e["id"] for e, a in zip(per_step, accounts) if a == "ASIDE_REFUTED"],
+            "states_answer": [e["id"] for e, a in zip(per_step, accounts) if a == "STATES_ANSWER"],
+            "anchors": anchors,
+            "n_claims": sum(1 for s in solution.steps if s.claim.strip())}
+
+
 def check_steps(ir, solution, ctx: Ctx):
     with Timer() as t:
         per_step: list[dict[str, Any]] = []
@@ -3529,6 +3653,8 @@ def check_steps(ir, solution, ctx: Ctx):
         choices: dict[Any, Any] = {}              # symbol -> the solver's latest choice of its value
         verified: set[str] = set()                # ids of the `eq` claims the premises proved
         from_map: dict[str, list[str]] = {s.id: list(s.from_ids) for s in solution.steps}
+        read_claims: dict[int, Any] = {}          # entry index -> the claim as read, for the anchor test (P2)
+        aside_spent = 0.0                         # seconds spent reading asides: their own budget (P2)
 
         def case_closure(sid: str) -> list:
             """Case assumptions reachable through the `from` links of step `sid`."""
@@ -3542,6 +3668,273 @@ def check_steps(ir, solution, ctx: Ctx):
                     out.append(case_claims[k])
                 stack.extend(from_map.get(k, []))
             return out
+
+        def check_claim(sid: str, kind: str, claim, text: str, step_ns: dict, my_cases: list,
+                        my_case_ids: frozenset, left: float):
+            """The checkers' reading of one parsed claim at its position, as an `eq`/`compute` step: (status,
+            evidence, why it is not read, chosen, point, on_boundary, the failed sandbox calls, the claim as
+            read). It reads the premise pool and the choices and changes neither: the loop decides what joins
+            them. A claim written under `note`/`assert`/`conclude` is read through it too, verify-only."""
+            point = None
+            chosen = on_boundary = False
+            conds: list = []
+            token = _deadline.set(time.monotonic() + min(_STEP_BUDGET, left))
+            sandbox_scope = sandbox_failures()
+            sb_failed = sandbox_scope.__enter__()
+            try:
+                try:
+                    conds = _written_relations(text, step_ns)
+                    if kind == "compute":
+                        # the premises: the givens, the variables' constraints, the `eq` claims proved in
+                        # this branch and the task's own interval (it binds nothing but bounds the region:
+                        # outside it a point is no instance, D4-ADIM-E)
+                        # a Sum/Product worth 0 (1) under every reading is that value (Product(1, (j, 1, m))
+                        # kept the comparison from evaluating a wrong identity, d4g review B4)
+                        claim = _neutralized(claim)
+                        # and the case assumptions the step depends on (a case bounds the region like the
+                        # interval: under case x < 0 "Abs(x) = -x" was refuted at x > 0, d4g review Z1-Z4)
+                        pool = (list(givens) + list(restrictions) + list(window)
+                                + [parsed[k] for k in verified
+                                   if k in parsed and parsed_cases.get(k, frozenset()) <= my_case_ids]
+                                + list(my_cases))
+                        status, ev = _compute_status(claim, text, pool, ctx, conds)
+                        if status == "refuted" and window and ev.get("no_premise_instance"):
+                            # the task's interval leaves the premises no instance (a case x < 0 on [0, 2]):
+                            # like the eq steps' window, it is dropped and the step checked without it
+                            pool = [p for p in pool if p not in window]
+                            status, ev = _compute_status(claim, text, pool, ctx, conds)
+                            ev = {**ev, "window_dropped": "no_premise_instance_inside_the_task_interval"}
+                        range_premises = pool
+
+                        def recheck(c, pool=pool, conds=conds, text=text):
+                            return _compute_status(c, text, pool, ctx, conds)[0]
+                    else:
+                        # premises: givens + unconditional earlier claims + claims from the same
+                        # case branch(es) + the case assumptions themselves
+                        premises = list(givens) + [parsed[k] for k in parsed
+                                                   if k != sid and parsed_cases.get(k, frozenset()) <= my_case_ids]
+                        premises += my_cases
+                        # a point assignment ("x = 0") is checked with the solver's latest choices of the
+                        # OTHER symbols: "y = -1" after the choice "x = 0" is a fact about that point
+                        point = _point_symbol(claim, ctx)
+                        extra = [c for s_, c in choices.items() if s_ != point] if point is not None else []
+                        used = premises + extra
+                        status, ev = _check_eq(claim, used, ctx, restrictions, window)
+                        if status in ("refuted", "unknown"):
+                            # a claim that holds nowhere inside an inequality of the problem is no consequence
+                            # of it: the boundary equation of the sign-table method (G1RK-2)
+                            swapped = _boundary_premises(claim, used, [p for p in premises if p not in my_cases], ctx,
+                                                         list(restrictions))
+                            if swapped is not None:
+                                alts, bounds_ = swapped
+                                status, ev = _on_boundary([_check_boundary(claim, a_, ctx, window) for a_ in alts],
+                                                          bounds_)
+                                used, on_boundary = alts[0][0], True
+                        range_premises = used + list(restrictions)
+
+                        def recheck(c, prem=used, alts=alts if on_boundary else None):
+                            if alts is not None:
+                                return _on_boundary([_check_boundary(c, a_, ctx, window) for a_ in alts], [])[0]
+                            return _check_eq(c, prem, ctx, restrictions, window)[0]
+                        if point is not None and status == "refuted":
+                            w = _free_choice(claim, point, premises + extra + list(restrictions), ctx,
+                                             every=on_boundary or isinstance(claim, Or))
+                            if w is not None:
+                                status, chosen = "skipped", True
+                                ev = {"reason": "choice_of_a_free_symbol", "witness": {str(k): str(v) for k, v in w.items()}}
+                        elif point is not None and extra and status != "skipped":
+                            # decided only thanks to a choice: a fact about the chosen point, not a
+                            # premise for the general relations that follow
+                            chosen = _check_eq(claim, premises, ctx, restrictions, window)[0] == "refuted"
+                except Exception as e:  # noqa: BLE001
+                    status, ev = "unknown", {"reason": f"checker_exception: {type(e).__name__}: {str(e)[:120]}"}
+                    range_premises, recheck = [], None
+                if status in ("refuted", "verified") and recheck is not None:
+                    status, ev = _both_unit_readings(text, kind, step_ns, ctx, status, ev, recheck)
+                if status == "refuted" and _convention_as_written(text, step_ns):
+                    # a closed value of the claim is a convention (Mod(7, -5): -3 floored, 2 Euclidean);
+                    # SymPy's reading refutes nothing (part d4a, DECISIONS §80)
+                    status, ev = "unknown", {"reason": "claim_value_is_a_convention", "withdrawn": ev}
+                if status == "refuted" and _refuted_where_backwards(claim, ev, ctx, range_premises, recheck):
+                    # the refutation rests on the reading of a range of the claim that runs backwards:
+                    # Karr's value or the empty sum, a convention (part 11, D4-ADIM-B, DECISIONS §80)
+                    status, ev = "unknown", {"reason": "counterexample_where_a_range_of_the_claim_runs_backwards",
+                                             "withdrawn": ev}
+                if status == "refuted" and _counterexample_where_undefined(claim, ev, conds, ctx):
+                    # the claim, read as written, has no value at the counterexample (principle 12): sqrt(x**3)
+                    # = x*sqrt(x) at x = -2, where neither side is real (D4-ADIM-J)
+                    status, ev = "unknown", {"reason": "counterexample_where_the_claim_is_undefined", "withdrawn": ev}
+                if status == "refuted" and isinstance(ev, dict) and ev.get("complex_counterexample"):
+                    status, ev = _complex_counterexample_as_written(claim, text, step_ns, kind, ctx, status, ev)
+                why = None
+                if status != "refuted":
+                    written = _undefined_as_written(text, step_ns,
+                                                    unread="unread" if status == "verified" else False)
+                    if written:
+                        # a text the as-written reading does not take is not read, not undefined (attack on d4f
+                        # round 2, RK-3)
+                        why = "claim_not_read_as_written" if written == "unread" else "claim_undefined_as_written"
+                    else:
+                        try:
+                            undefined = _undefined_at_premises(text, step_ns, list(givens) + [
+                                parsed[k] for k in parsed if parsed_cases.get(k, frozenset()) <= my_case_ids]
+                                + my_cases, ctx)
+                        except Exception:  # noqa: BLE001 - not proved defined
+                            undefined = True
+                        if undefined:
+                            why = "claim_undefined_at_the_premises_point"
+            except _OutOfTime:
+                status, ev, why, chosen = "unknown", {"reason": "step_time_budget_exceeded"}, None, False
+            finally:
+                _deadline.reset(token)
+                sandbox_scope.__exit__(None, None, None)
+            return status, ev, why, chosen, point, on_boundary, sb_failed, claim
+
+        def equivalent_to(a, b, shape: str) -> bool:
+            """`_equivalent` (sandboxed, bounded by the current deadline) as a yes; anything else is no."""
+            try:
+                ok, _ = _equivalent(a, b, ctx, shape)
+            except _OutOfTime:
+                raise
+            except Exception:  # noqa: BLE001 - not shown equivalent
+                return False
+            return ok is True
+
+        def states_answer(text: str) -> bool:
+            """Whether `text`, read as an answer of the claimed answer's kind, is equivalent to the claimed answer
+            (P2): a `conclude`, or an equation that defines the task's object, that restates the answer. Read in the
+            claim namespace, as the certificates read the payload: a computation states no value. Only the solver's
+            own claimed answer is compared, never anything the certificates derived."""
+            ca = solution.claimed_answer
+            shape = _ANSWER_SHAPES.get(ca.kind)
+            if shape is None or ca.payload in (None, "") or not str(text or "").strip():
+                return False
+            try:
+                ns = ctx.claim_ns()
+                a, b = parse_answer(ca.kind, text, ns), parse_answer(ca.kind, ca.payload, ns)
+            except Exception:  # noqa: BLE001 - not an answer of that kind
+                return False
+            calc = (sp.Integral, sp.Derivative, sp.Limit, sp.Sum, sp.Product)
+            if a is None or b is None or any(getattr(x, "has", None) and x.has(*calc) for x in (a, b)):
+                return False
+            token = _deadline.set(time.monotonic() + _COMPARE_TIMEOUT)
+            try:
+                return equivalent_to(a, b, shape)
+            except _OutOfTime:
+                return False
+            finally:
+                _deadline.reset(token)
+
+        def anchor_of(claim) -> bool | None:
+            """Whether a verified claim states the claimed answer (design P2 §2): for a value, expression or count one
+            side of the equation is equivalent to the payload; for a set or interval the claim's solution set equals
+            it; for an equation the claim is equivalent to it. None where no anchor is defined (dne, infinite,
+            condition answers). A descriptor only: one filler line (`(answer)*1 = answer`) makes an anchor, so no
+            gate reads it (design P2 §4, g2-g5)."""
+            ca = solution.claimed_answer
+            shape = _ANSWER_SHAPES.get(ca.kind)
+            if shape is None or ca.payload in (None, ""):
+                return None
+            try:
+                want = parse_answer(ca.kind, ca.payload, ctx.ns)
+            except Exception:  # noqa: BLE001 - the payload has no reading to compare with
+                return None
+            if ca.kind in ("set", "interval"):
+                got = _claim_value_set(claim)
+                return got is not None and isinstance(want, sp.Set) and equivalent_to(got, want, "set")
+            if not isinstance(claim, Eq):
+                return False
+            if ca.kind == "equation":
+                return equivalent_to(claim, want, "equation")
+            closed = not getattr(want, "free_symbols", True)
+            return any(equivalent_to(side, want, shape) for side in (claim.lhs, claim.rhs)
+                       if not (closed and shape in ("scalar", "count") and side.free_symbols))
+
+        def read_aside_claim(st) -> tuple[str, str | None, Any]:
+            """(read, reason, the claim as read) of a claim written under note/assert/conclude, at its position, with
+            the premises an `eq` step would get there. Verify-only: it changes no state of the loop (premise pool,
+            choices, definitions, tied symbols, counts), except a flag for a check that did not run."""
+            my_cases = case_closure(st.id)
+            my_case_ids = frozenset(k for k in case_claims if case_claims[k] in my_cases)
+            text, redefines = st.claim, None
+            try:
+                claim = _parse_claim(st.claim, ctx.ns)
+            except UndeclaredSymbolError:
+                claim = _with_sequence_terms(ir, ctx, st.claim, ctx.ns)
+                if claim is None:
+                    claim = _with_bound_dummies(st.claim, ctx.ns)
+                if claim is None:
+                    gen = _sequence_closed_form(ctx.ir, ctx, st.claim, ctx.ns)
+                    if gen is not None:
+                        return {"verified": "verified", "refuted": "refuted"}.get(gen[0], "undecided"), \
+                            "task_sequence", None
+                    names = _undeclared_names(st.claim, ctx.ns)
+                    if names and names <= set(defs):
+                        sub = _with_definitions(st.claim, defs)
+                        try:
+                            claim = _parse_claim(sub, ctx.ns) if sub is not None else None
+                        except Exception:  # noqa: BLE001 - left unread below
+                            claim = None
+                        if claim is not None:
+                            text = sub
+                            redefines = next((x for x in (_bare_sides(st.claim) or ()) if x in defs), None)
+                    if claim is None:
+                        if _solver_definition(st.claim, names, defs, ctx.ns) is not None:
+                            return "accepted", "solver_definition", None
+                        return "undecided", "undeclared_symbol", None
+            except Exception:  # noqa: BLE001 - not well-formed: a claim nobody read
+                return "not_a_relation", "malformed_claim", None
+            if not _is_relation(claim):
+                return "not_a_relation", "claim_is_not_a_relation", None
+            if objects and _states_task_object(claim, objects, ctx):
+                return "accepted", "states_a_task_object", None
+            left = _SOLUTION_BUDGET - aside_spent
+            if left <= 0:
+                step_flags.add(STEP_CHECK_TIMED_OUT)
+                return "undecided", "solution_time_budget_exceeded", None
+            status, ev, why, chosen, _pt, _bd, sb_failed, claim = check_claim(
+                st.id, "eq", claim, text, ctx.ns, my_cases, my_case_ids, left)
+            not_run = _check_not_run(status, ev, sb_failed)
+            if not_run:
+                step_flags.add(not_run)
+            if why is not None:
+                return "undecided", why, None
+            if status == "refuted" and (redefines is not None or chosen):
+                # refuted only through a redefined symbol, or only at the solver's chosen point: as for an `eq`
+                # step, no refutation (the loop below)
+                return "undecided", "redefinition_of_a_solver_symbol" if redefines is not None else "chosen_point", None
+            if status == "skipped":
+                why_skipped = str((ev or {}).get("reason") or "") if isinstance(ev, dict) else ""
+                return ("accepted" if why_skipped in _ACCEPTED_SKIPS else "undecided"), why_skipped or None, None
+            if status in ("verified", "refuted"):
+                return status, None, claim
+            return "undecided", str((ev or {}).get("reason") or "") if isinstance(ev, dict) else None, None
+
+        def read_aside(st, entry: dict) -> None:
+            """P2: the reading of an aside's claim, recorded on its entry (`read`); a refuted one sets
+            UNCHECKED_CLAIM_REFUTED. Its time is its own budget: the steps the solution's checks rest on keep all of
+            theirs, so notes cannot spend it (`started` moves by the time spent here)."""
+            nonlocal started, aside_spent
+            t0 = time.monotonic()
+            try:
+                try:
+                    read, why, claim = read_aside_claim(st)
+                except Exception as e:  # noqa: BLE001 - an aside that crashed its reading is unread, the layer stands
+                    read, why, claim = "undecided", f"checker_exception: {type(e).__name__}: {str(e)[:120]}", None
+                if read not in ("verified", "refuted", "accepted") and st.kind == "conclude" \
+                        and states_answer(st.claim):
+                    read = "states_the_answer"
+            finally:
+                spent = time.monotonic() - t0
+                aside_spent += spent
+                started += spent
+            entry["read"] = read
+            if why:
+                entry["read_reason"] = why
+            if read == "verified" and claim is not None:
+                read_claims[entry["index"]] = claim
+            if read == "refuted":
+                step_flags.add(UNCHECKED_CLAIM_REFUTED)
 
         for idx, st in enumerate(solution.steps, start=1):
             entry: dict[str, Any] = {"id": st.id, "kind": st.kind, "index": idx}
@@ -3557,6 +3950,9 @@ def check_steps(ir, solution, ctx: Ctx):
                 entry["status"] = "skipped"
                 entry["reason"] = "kind_not_checkable" if st.kind not in ("eq", "compute") else "no_claim"
                 n_skip += 1
+                if st.kind in ASIDE_KINDS and st.claim.strip():
+                    # still skipped for every count and premise pool; read verify-only (P2)
+                    read_aside(st, entry)
                 per_step.append(entry)
                 continue
             step_ns = _step_namespace(ctx.ns) if st.kind == "compute" else ctx.ns
@@ -3658,118 +4054,8 @@ def check_steps(ir, solution, ctx: Ctx):
                 n_unk += 1
                 per_step.append(entry)
                 continue
-            chosen = on_boundary = False
-            conds: list = []
-            token = _deadline.set(time.monotonic() + min(_STEP_BUDGET, left))
-            sandbox_scope = sandbox_failures()
-            sb_failed = sandbox_scope.__enter__()
-            try:
-                try:
-                    conds = _written_relations(text, step_ns)
-                    if st.kind == "compute":
-                        # the premises: the givens, the variables' constraints, the `eq` claims proved in
-                        # this branch and the task's own interval (it binds nothing but bounds the region:
-                        # outside it a point is no instance, D4-ADIM-E)
-                        # a Sum/Product worth 0 (1) under every reading is that value (Product(1, (j, 1, m))
-                        # kept the comparison from evaluating a wrong identity, d4g review B4)
-                        claim = _neutralized(claim)
-                        # and the case assumptions the step depends on (a case bounds the region like the
-                        # interval: under case x < 0 "Abs(x) = -x" was refuted at x > 0, d4g review Z1-Z4)
-                        pool = (list(givens) + list(restrictions) + list(window)
-                                + [parsed[k] for k in verified
-                                   if k in parsed and parsed_cases.get(k, frozenset()) <= my_case_ids]
-                                + list(my_cases))
-                        status, ev = _compute_status(claim, text, pool, ctx, conds)
-                        if status == "refuted" and window and ev.get("no_premise_instance"):
-                            # the task's interval leaves the premises no instance (a case x < 0 on [0, 2]):
-                            # like the eq steps' window, it is dropped and the step checked without it
-                            pool = [p for p in pool if p not in window]
-                            status, ev = _compute_status(claim, text, pool, ctx, conds)
-                            ev = {**ev, "window_dropped": "no_premise_instance_inside_the_task_interval"}
-                        range_premises = pool
-
-                        def recheck(c, pool=pool, conds=conds, text=text):
-                            return _compute_status(c, text, pool, ctx, conds)[0]
-                    else:
-                        # premises: givens + unconditional earlier claims + claims from the same
-                        # case branch(es) + the case assumptions themselves
-                        premises = list(givens) + [parsed[k] for k in parsed
-                                                   if k != st.id and parsed_cases.get(k, frozenset()) <= my_case_ids]
-                        premises += my_cases
-                        # a point assignment ("x = 0") is checked with the solver's latest choices of the
-                        # OTHER symbols: "y = -1" after the choice "x = 0" is a fact about that point
-                        point = _point_symbol(claim, ctx)
-                        extra = [c for s_, c in choices.items() if s_ != point] if point is not None else []
-                        used = premises + extra
-                        status, ev = _check_eq(claim, used, ctx, restrictions, window)
-                        if status in ("refuted", "unknown"):
-                            # a claim that holds nowhere inside an inequality of the problem is no consequence
-                            # of it: the boundary equation of the sign-table method (G1RK-2)
-                            swapped = _boundary_premises(claim, used, [p for p in premises if p not in my_cases], ctx,
-                                                         list(restrictions))
-                            if swapped is not None:
-                                alts, bounds_ = swapped
-                                status, ev = _on_boundary([_check_boundary(claim, a_, ctx, window) for a_ in alts],
-                                                          bounds_)
-                                used, on_boundary = alts[0][0], True
-                        range_premises = used + list(restrictions)
-
-                        def recheck(c, prem=used, alts=alts if on_boundary else None):
-                            if alts is not None:
-                                return _on_boundary([_check_boundary(c, a_, ctx, window) for a_ in alts], [])[0]
-                            return _check_eq(c, prem, ctx, restrictions, window)[0]
-                        if point is not None and status == "refuted":
-                            w = _free_choice(claim, point, premises + extra + list(restrictions), ctx,
-                                             every=on_boundary or isinstance(claim, Or))
-                            if w is not None:
-                                status, chosen = "skipped", True
-                                ev = {"reason": "choice_of_a_free_symbol", "witness": {str(k): str(v) for k, v in w.items()}}
-                        elif point is not None and extra and status != "skipped":
-                            # decided only thanks to a choice: a fact about the chosen point, not a
-                            # premise for the general relations that follow
-                            chosen = _check_eq(claim, premises, ctx, restrictions, window)[0] == "refuted"
-                except Exception as e:  # noqa: BLE001
-                    status, ev = "unknown", {"reason": f"checker_exception: {type(e).__name__}: {str(e)[:120]}"}
-                    range_premises, recheck = [], None
-                if status in ("refuted", "verified") and recheck is not None:
-                    status, ev = _both_unit_readings(text, st.kind, step_ns, ctx, status, ev, recheck)
-                if status == "refuted" and _convention_as_written(text, step_ns):
-                    # a closed value of the claim is a convention (Mod(7, -5): -3 floored, 2 Euclidean);
-                    # SymPy's reading refutes nothing (part d4a, DECISIONS §80)
-                    status, ev = "unknown", {"reason": "claim_value_is_a_convention", "withdrawn": ev}
-                if status == "refuted" and _refuted_where_backwards(claim, ev, ctx, range_premises, recheck):
-                    # the refutation rests on the reading of a range of the claim that runs backwards:
-                    # Karr's value or the empty sum, a convention (part 11, D4-ADIM-B, DECISIONS §80)
-                    status, ev = "unknown", {"reason": "counterexample_where_a_range_of_the_claim_runs_backwards",
-                                             "withdrawn": ev}
-                if status == "refuted" and _counterexample_where_undefined(claim, ev, conds, ctx):
-                    # the claim, read as written, has no value at the counterexample (principle 12): sqrt(x**3)
-                    # = x*sqrt(x) at x = -2, where neither side is real (D4-ADIM-J)
-                    status, ev = "unknown", {"reason": "counterexample_where_the_claim_is_undefined", "withdrawn": ev}
-                if status == "refuted" and isinstance(ev, dict) and ev.get("complex_counterexample"):
-                    status, ev = _complex_counterexample_as_written(claim, text, step_ns, st.kind, ctx, status, ev)
-                why = None
-                if status != "refuted":
-                    written = _undefined_as_written(text, step_ns,
-                                                    unread="unread" if status == "verified" else False)
-                    if written:
-                        # a text the as-written reading does not take is not read, not undefined (attack on d4f
-                        # round 2, RK-3)
-                        why = "claim_not_read_as_written" if written == "unread" else "claim_undefined_as_written"
-                    else:
-                        try:
-                            undefined = _undefined_at_premises(text, step_ns, list(givens) + [
-                                parsed[k] for k in parsed if parsed_cases.get(k, frozenset()) <= my_case_ids]
-                                + my_cases, ctx)
-                        except Exception:  # noqa: BLE001 - not proved defined
-                            undefined = True
-                        if undefined:
-                            why = "claim_undefined_at_the_premises_point"
-            except _OutOfTime:
-                status, ev, why, chosen = "unknown", {"reason": "step_time_budget_exceeded"}, None, False
-            finally:
-                _deadline.reset(token)
-                sandbox_scope.__exit__(None, None, None)
+            status, ev, why, chosen, point, on_boundary, sb_failed, claim = check_claim(
+                st.id, st.kind, claim, text, step_ns, my_cases, my_case_ids, left)
             if redefines is not None and status == "refuted":
                 # `t = 3` after `t = 2`: the symbol may name something new, and its old meaning is no premise
                 # of the new claim. Not a refutation, not read either (DECISIONS §99).
@@ -3793,6 +4079,13 @@ def check_steps(ir, solution, ctx: Ctx):
             entry["status"] = status
             entry["evidence"] = ev
             per_step.append(entry)
+            if status == "verified":
+                read_claims[idx] = claim
+            elif status == "skipped" and isinstance(ev, dict) and ev.get("reason") == _DEFINITIONAL \
+                    and states_answer(text):
+                # an equation in a symbol nothing constrains that restates the claimed answer (the tangent
+                # `y - 1 = 2*(x - 1)`): read by the answer's certificate, decided in `verifier.argument_status` (P2)
+                entry["states_answer"] = True
             if named and status == "verified" and set(_IDENT.findall(st.claim)) & declared:
                 tied |= named
             if entry.get("reason") == "redefinition_of_a_solver_symbol":
@@ -3805,6 +4098,7 @@ def check_steps(ir, solution, ctx: Ctx):
             unit_open = status != "verified" and bool(ctx.open_unit_marks(text))
             if chosen:
                 # neither refuted nor a premise of the pool; it stands for its symbol until the next choice
+                entry["chosen"] = True
                 n_skip += status == "skipped"
                 n_ver += status == "verified"
                 n_unk += status == "unknown"
@@ -3851,6 +4145,7 @@ def check_steps(ir, solution, ctx: Ctx):
             if done:
                 entry["status"], entry["reason"] = "verified", "read_with_a_later_solver_definition"
                 n_skip, n_ver = n_skip - 1, n_ver + 1
+                read_claims[entry["index"]] = c_
             else:
                 unbound |= names
         unbound |= fresh_seen - tied
@@ -3860,6 +4155,7 @@ def check_steps(ir, solution, ctx: Ctx):
         if unbound:
             step_flags.add(STEP_SYMBOLS_UNBOUND)
             ev_all["unbound_symbols"] = sorted(unbound)
+        ev_all["coverage"] = _coverage(per_step, read_claims, anchor_of, solution)
     if n_ref:
         return result(LAYER, "fail", 0.97, True, ev_all, t.ms, primary=False, first_bad_step=first_bad,
                       flags=["step_refuted"])

@@ -18,6 +18,11 @@ kaynaktan, bu depoda yeniden üretilmedi; **[çıkarım]** sınanmadı.
 3. "Doğru ama gerekçesiz" sınıfı (`tyt-prob-018`) Lean'in cevap düzeyinde **yakalanamaz**: iddia
    doğrudur. Bu sınıf için gereken, kararı "iddia doğru" ve "gerekçe geçerli" diye ayırmaktır;
    bu bir Lean yatırımı değil, füzyon kuralı (P2) işidir.
+   **Güncelleme (11 Aralık 2026):** P2 uygulandı (DECISIONS §101): karar iki eksene ayrıldı
+   (`verdict` ve `argument`, türetilmiş `solution_verdict`). Ölçülen sonuç bu maddeyi doğruluyor:
+   `tyt-prob-018` P2'den de geçer (`reaches_answer`), çünkü kusuru düz yazıdaki gerekçededir ve
+   hiçbir iddia yanlış değildir. P2'nin kapattığı sınıf, denetlenmeyen türde yazılmış yanlış iddia
+   ile karara bağlanamayan iddiadır.
 4. Önerilen sıra: (A) sertleştirme, ücretsiz → P2 olumlu kapsam kuralı, ücretsiz → (C) küçük
    kalibrasyonla model biçimlendirmesi, ücretli → (B) el yazımı ifade pilotu. Yol haritasının P1'i
    (gerçek ÖSYM soruları, ~16 $) değerli ama P2'den sonra koşulmalı; gerekçe §6.

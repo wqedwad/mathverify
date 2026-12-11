@@ -25,6 +25,13 @@ reddedici, Lean 4 + Mathlib), cevap anahtarı hatta girmez, LLM katmanları kara
 
 ## 2. Durum (3 Kasım 2026; yayın sürümü 25 Kasım; dal 10 Aralık)
 
+**11 Aralık, olumlu kapsam (P2, DECISIONS §101; commit'lenmedi, inceleme bekliyor).** Sonuçta ikinci eksen: `argument`
+(`reaches_answer`, `claims_verified`, `partly_read`, `answer_only`, `refuted`), `argument_gaps` ve türetilmiş `solution_verdict`
+(`partly_read` ise UNKNOWN). `verdict` 558 çözümde değişmedi; tek karar değişikliği, `note`/`assert`/`conclude`'a yazılmış ve okununca çürüyen iddianın
+`unchecked_claim_refuted` ile UNKNOWN olması. El IR'ıyla 151 CORRECT: 106/28/14/3; çözüm düzeyinde B kapsamı 0,957 → 0,871. Yanlış yan iddia
+828'de 0 kabul (önce 827). **Açık:** gerçek çözücü çıktısında (K4, 278) `solution_verdict` CORRECT 274 → 133; kapının hangi alanı okuyacağı sahibinin
+kararı (§101.8). Hata enjeksiyonu: `python -m harness.argument_fuzz`.
+
 **10 Aralık dalı (`claude/mathverify-v20a-ve-f3f4`, DECISIONS §95).** V20 (a)'nın beş yanlış onayı ve kilometre taşı panelinin aynı sınıflarda bulduğu
 yenileri kapandı (süreksiz fonksiyonda ekstremum, kuşku sözcükleri, radyan/derece, tanım kümesi öneki, arg); süreklilik listeleri tek modülde
 (`src/mathverify/continuity.py`). Sembol kararı A (istem değişmez). F3/F4 ölçüm planı `docs/F3F4_OLCUM_PLANI.md`, çözücü ajan tasarımı
@@ -124,7 +131,7 @@ Doğru cevabı reddedenler: V11, V13, V20 (b). Yanlış onaylar: V1 (çözüm d�
   `soundness_fuzz.ACCEPTED_MISS_REASONS`'da, açıklanmayan kaçırma bir kapı. Kapatmak `docs/SOLVER_FORMAT.md` sözleşmesini değiştirir.
 - **V3. Türev/ekstremum/seride tanımlılık yalnız çekimser:** `x²/x`'in [−1, 1]'de min −1 UNKNOWN; tanımsız noktayı dışlayarak hesaplama ve
   `antiderivative`'in yazılı tanımlılığı sınanmadı.
-- **V4.** Adımsız çözümde CORRECT yalnız cevap düzeyinde (`answer_level_only`, `answer_from_option_letter`, `KAPSAM:`); bayrağa bakmayan tüketici farkı görmez.
+- **V4.** Adımsız çözümde CORRECT yalnız cevap düzeyinde (`answer_level_only`, `answer_from_option_letter`, `KAPSAM:`); bayrağa bakmayan tüketici farkı görmez. P2'den beri (§101) aynı bilgi `argument = answer_only` olarak da sonuçta; okunamayan iddia `partly_read` ve `solution_verdict` UNKNOWN.
 - **V5. Bilerek bırakılanlar** (§55): kanıtsız eşdeğer biçimler, sembolik kanıtsız kapalı biçimler, periyodik tanım kümeli ilkeller, sonsuz sınırlı
   integraller, floor/ceiling özdeşlikleri, gelenek farklı tek taraflı durumlar (√x'in 0'daki limiti), `asec`/`acsc` yok.
 - **V6.** Yanlış çarpanlara ayırma adımı (`x² − 5x + 6 = 2(x − 2)(x − 3)`, öncül `x² − 5x + 6 = 0`) öncüllerin çözümlerinde doğru: reddedilmez.
@@ -207,7 +214,8 @@ Verilmiş kararlar: depo bir başvuru için herkese açılır (24 Kasım, §93; 
    onay ve Lean'li `--full` bekler.
 3. **Cevaplandı (10 Aralık, karar A, §95 madde 7):** istem bu turda sembol anlamı vermez. Açık kalan: yanlış onay direnci için hangi çözücü (S2a)?
 4. Lisans MIT (ajanın seçimi, kullanıcı "ekle" dedi; §94): başka lisans istenir mi? CI Lean'siz test takımını koşar; Lean'li CI istenir mi (~10 GB araç)?
-5. Sınırlar: `tyt-prob-018` kuralı F4'ten sonra daraltılsın mı (V1)? Çözücü sembolü adımları sınır mı, sembol tanımı mı (V2)? Çekimserlik yeter mi (V3)?
+5. Sınırlar: `tyt-prob-018` kuralı F4'ten sonra daraltılsın mı (V1; P2 de onu geçiriyor, §101.7)? Kabul kapısı `verdict` mi `solution_verdict` mi
+   okusun, yan iddianın çürümesi UNKNOWN mı INCORRECT mi (§101.8)? Çözücü sembolü adımları sınır mı, sembol tanımı mı (V2)? Çekimserlik yeter mi (V3)?
 6. Başka sağlayıcıyla (GPT/Gemini, `set_client_override`) ölçüm istenir mi?
 7. Uygulamanın adı ve ayrıntıları (ne depoda ne şartnamede).
 8. Yayın (§93): yeni deponun adı ve lisansı (madde 4)? Eski özel depo arşiv olarak kalsın mı, silinsin mi (silinirse PR'lar ve etiketler gider)?

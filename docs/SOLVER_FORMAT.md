@@ -134,8 +134,16 @@ INCORRECT üretmez.
 
 Çözümde iddiası olan `eq`/`compute` adımı yoksa `answer_level_only` bayrağı konur ve karar
 izine bir `KAPSAM:` satırı eklenir. Verdict yine üretilir — ama CORRECT o durumda **yalnız
-cevabın doğru olduğunu** söyler, çözümün geçerliliğini değil. Çözüm düzeyinde kanıt isteyen
-çağıran bu bayrağa bakmalıdır.
+cevabın doğru olduğunu** söyler, çözümün geçerliliğini değil.
+
+Sonuçta ikinci bir eksen vardır (DECISIONS §101): `argument`, yazılı gerekçeden neyin okunduğunu
+söyler — `reaches_answer` (her iddia okundu ve doğrulandı, biri cevabı söylüyor), `claims_verified`
+(her iddia doğrulandı, hiçbiri cevabı söylemiyor), `partly_read` (en az bir iddia okunamadı ya da
+karara bağlanamadı), `answer_only` (okunacak iddia yok), `refuted` (bir adım çürütüldü).
+Nedenleri `argument_gaps` taşır. `solution_verdict`, `verdict` CORRECT ve `argument` `partly_read`
+değilse CORRECT'tir; INCORRECT aynen kalır, öteki her durum UNKNOWN'dır. Çözüm düzeyinde kanıt
+isteyen çağıran (kabul kapısı, çözüm düzeyi ölçüler) `solution_verdict`'i okur. `answer_only`
+onaylanabilir ama etiketlidir: o CORRECT yalnız cevabın doğruluğudur.
 
 ### Adım türleri ve deterministik denetim
 
@@ -144,9 +152,9 @@ cevabın doğru olduğunu** söyler, çözümün geçerliliğini değil. Çözü
 | `eq` | Bu bağıntı, problemin bilinmeyenleri için öncüller altında geçerlidir | Öncülleri (IR verileri + önceki `eq` iddiaları + dalın `case` varsayımları) sağlayan ve alan içindeki bir noktada iddia **yanlışsa** REDDEDİLİR. Özdeşlikler (`sin(3x) = 3 sin x`) rastgele noktalarla sınanır. |
 | `compute` | `lhs = rhs` biçiminde bir hesap: türev, integral, limit, toplam, aritmetik | `lhs` CAS ile hesaplanır, `rhs` ile alan-farkında karşılaştırılır; fark varsa REDDEDİLİR. `Limit(...)` iki yönlü sınıflandırılır (E6). Belirsiz integral türev sertifikasıyla (E8). |
 | `case` | Durum varsayımı ("2x − 3 = 5 olsun") | Denetlenmez; bu adıma `from` ile bağlanan sonraki adımlarda öncül olarak kullanılır. |
-| `assert` | Tanım kümesi / kısıt hatırlatması | Denetlenmez. |
-| `note` | Düz yazı, açıklama | Denetlenmez. |
-| `conclude` | Sonuç bildirimi ("teğet y = 2x − 1", "cevap C") | Denetlenmez; nihai cevap sertifikalarla sınanır. |
+| `assert` | Tanım kümesi / kısıt hatırlatması | Kararı etkileyecek biçimde denetlenmez. İddia yazılmışsa yalnız okunur (aşağıda *Yan iddialar*). |
+| `note` | Düz yazı, açıklama | Aynı: iddiasız not düz yazıdır; iddialı not yalnız okunur. |
+| `conclude` | Sonuç bildirimi ("teğet y = 2x − 1", "cevap C") | Aynı; nihai cevap sertifikalarla sınanır. Cevabı söyleyen `conclude`, cevap sertifikalıysa doğrulanmış sayılır. |
 
 Kurallar:
 
@@ -167,6 +175,13 @@ Kurallar:
    `case` dallarının doğru bağlanması şarttır: bir dalın sonucu o dalın `case` adımına
    `from` ile bağlanmalıdır.
 5. Nicel her iddia kodla sınanır; düz yazıya aritmetik bırakılmaz (§4.1).
+6. **Yan iddialar (`note`/`assert`/`conclude` içindeki iddia) okunur ama öncül olmaz**
+   (DECISIONS §101). O konumdaki bir `eq` adımının alacağı öncüllerle yalnız doğrulamak için okunur;
+   sonraki adımların öncül havuzuna girmez ve çürütme sayısına katılmaz. Okununca çürüyen yan iddia
+   `unchecked_claim_refuted` bayrağını koyar ve karar **UNKNOWN** olur (INCORRECT değil: not bir
+   varsayımı ya da elenen bir adayı tutuyor olabilir). Karara bağlanamayan yan iddia `argument`'ı
+   `partly_read` yapar. Elenen adayı (`x = 4 olsun`) iddia olarak nota yazmayın: `case` kullanın ya da
+   düz yazıda bırakın.
 
 ## Yol b (dış çözüm)
 

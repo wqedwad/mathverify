@@ -283,7 +283,11 @@ Hepsi **[tasarım, denenmedi]**.
   noktalarını arayıp bulan bir arama olur: tek bir çözümde %0 olan yanlış onay, k denemede birikir. Bu yüzden (i) çözücüye
   yalnız çürütülen adımın kimliği ve karşı örnek gider; (ii) yanlış onay ölçütü uyarlanırdır: soru başına bütün denemeler
   içinde herhangi biri yanlış cevaba CORRECT aldıysa soru yanlış onaylıdır; (iii) deneme sayısı (N) raporda her oranın
-  yanında durur.
+  yanında durur; (iv) kabul kapısı `solution_verdict`'i okur, `verdict`'i değil (DECISIONS §101). `argument` ve
+  `argument_gaps` çözücüye **hiç** gönderilmez: durum, yazılan bir değerin sertifikalı cevaba eşit olup olmadığını
+  (`reaches_answer` / `claims_verified`) ve hangi iddianın okunamadığını söyler, yani tam olarak bir kâhinin vereceği
+  bilgidir. `unchecked_claim_refuted` da çözücüye iletilmez; (i)'deki çürütülen adım kimliği yalnız `eq`/`compute`
+  adımları içindir.
 - **D2, IR donar.** IR çıkarımından sonra IR'ın özeti (hash) kayda yazılır; döngü boyunca değişmez. Özet, IR'ın
   kanonik serileştirmesinin SHA-256'sıdır: `json.dumps(ir, sort_keys=True, ensure_ascii=False, separators=(",", ":"))`,
   UTF-8; sayılar metin olarak (SymPy `srepr`) tutulur ki kayan nokta biçimi özeti değiştirmesin. Biçimselleştirme

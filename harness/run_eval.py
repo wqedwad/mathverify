@@ -46,11 +46,14 @@ def run_one(ir, sol, run_steps=True):
     try:
         r = verify(ir, sol, run_steps=run_steps)
         return {"verdict": r.verdict, "confidence": r.confidence, "first_bad_step": r.first_bad_step,
+                "argument": r.argument.value if r.argument is not None else None,
+                "argument_gaps": list(r.argument_gaps), "solution_verdict": r.solution_verdict,
                 "flags": r.flags, "trace": r.decision_trace, "ms": (time.perf_counter() - t0) * 1000,
                 "layers": [{"layer": l.layer, "verdict": l.verdict, "conf": l.confidence,
                             "reason": l.evidence.get("reason"), "flags": l.flags} for l in r.layers]}
     except Exception as e:  # noqa: BLE001
         return {"verdict": "UNKNOWN", "confidence": 0.0, "first_bad_step": None, "flags": ["harness_exception"],
+                "argument": None, "argument_gaps": [], "solution_verdict": "UNKNOWN",
                 "trace": f"{type(e).__name__}: {e}", "ms": (time.perf_counter() - t0) * 1000, "layers": []}
 
 
@@ -190,9 +193,11 @@ def main(argv=None):
         # corrupting a copy of the labels afterwards and re-running proves only that the
         # verifier is deterministic, which it would be even if it were reading the key.
         # Every key-like field is flipped, so any path that pulled one through into the IR or
-        # the solution would move the verdict or the confidence.
+        # the solution would move the verdict or the confidence. The argument status and its gaps (P2) are
+        # compared too: they must read the solver's own claims only, never a gold field.
         r2 = run_one(*split_for_verifier(_corrupt_keys(it))[:2], run_steps)
-        if (r["verdict"], r["confidence"]) != (r2["verdict"], r2["confidence"]):
+        if (r["verdict"], r["confidence"], r["argument"], r["argument_gaps"]) != \
+                (r2["verdict"], r2["confidence"], r2["argument"], r2["argument_gaps"]):
             leak_ok = False
         if not args.no_adversarial and r["verdict"] != "UNKNOWN":
             n, c, s, det = adversarial(ir, sol, r["verdict"], run_steps, labels["id"])
@@ -204,7 +209,7 @@ def main(argv=None):
         rec["labels"] = labels
         records.append(rec)
         print(f"{labels['id']:<22} {labels['cell']} {labels['level']:<3} {labels['topic']:<18} "
-              f"-> {r['verdict']:<9} conf={r['confidence']:.2f} fbs={r['first_bad_step']} "
+              f"-> {r['verdict']:<9} conf={r['confidence']:.2f} fbs={r['first_bad_step']} arg={r['argument']} "
               f"[{'OK' if _expected_ok(labels, r) else 'MISS'}] {r['ms']:.0f}ms", flush=True)
     total_ms = (time.perf_counter() - t_all) * 1000
     summary = summarize(records)
@@ -251,6 +256,14 @@ def render_md(s, records):
     md += _blk("F2 tümü (geometri+olasılık+diziler+lineer cebir)", s.get("gate_F2_all"))
     md += f"\n- **B hücresi false rejection:** {fmt(s['B_false_rejection'])} (kapsama {fmt(s['B_coverage'])})\n"
     md += f"- **D hücresi tespit oranı:** {fmt(s['D_detection'])} · D yanlış onay: {fmt(s['D_false_accept'])}\n"
+    st = s.get("solution_level_strict")
+    if st is not None:
+        md += (f"- **Çözüm düzeyi, `solution_verdict` (P2, okunmayan iddia onayı yasaklar):** CORRECT "
+               f"{st['CORRECT_tp'] + st['CORRECT_fp']} (fp={st['CORRECT_fp']}), kapsama {fmt(st['coverage'])} · "
+               f"B kapsamı {fmt(s.get('B_coverage_solution'))} · D yanlış onay {fmt(s.get('D_false_accept_solution'))}\n")
+        md += ("- **Argüman durumu (hücre bazında):** "
+               + "; ".join(f"{c}: " + ", ".join(f"{k} {v}" for k, v in cnt.items())
+                           for c, cnt in s.get("argument_by_cell", {}).items()) + "\n")
     sl = s["step_localisation"]
     md += f"- **Adım lokalizasyonu:** {sl['n_localised']}/{sl['n_labelled']} lokalize, tam eşleşme {fmt(sl['exact'])}\n"
     a = s["adversarial"]

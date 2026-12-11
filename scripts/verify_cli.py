@@ -80,6 +80,8 @@ def main(argv=None) -> int:
         print(json.dumps(r.to_dict(), ensure_ascii=False, indent=1, default=str))
     else:
         print(f"VERDICT: {r.verdict}   confidence={r.confidence:.3f}   first_bad_step={r.first_bad_step}")
+        arg = r.argument.value if r.argument is not None else None
+        print(f"ARGUMENT: {arg}   gaps={', '.join(r.argument_gaps) or '-'}   solution_verdict={r.solution_verdict}")
         if r.flags:
             print("flags:", ", ".join(r.flags))
         print(r.decision_trace)

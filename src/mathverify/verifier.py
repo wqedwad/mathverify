@@ -23,12 +23,14 @@ from .ir import MalformedIR, ProblemIR, LeakageError
 from .router import route, DEFERRED_KINDS
 from .solution import MalformedSolution, Solution
 from .steps import check_steps
-from .types import LayerResult, VerificationResult
+from .steps.deterministic import STEP_CHECK_CRASHED, STEP_CHECK_TIMED_OUT, STEP_SYMBOLS_UNBOUND, \
+    step_account, unread_is_symbol
+from .types import ArgumentGap, ArgumentStatus, LayerResult, VerificationResult
 from .versions import collect_versions
 
 log = logging.getLogger(__name__)
 
-__all__ = ["verify", "VerificationResult", "SCOPE_FLAGS", "scope_note"]
+__all__ = ["verify", "VerificationResult", "SCOPE_FLAGS", "scope_note", "argument_status"]
 
 _VERSIONS: dict[str, str] | None = None
 
@@ -1235,14 +1237,30 @@ def _same_structure(a: str, b: str, ctx) -> bool:
 SCOPE_FLAGS = ("answer_level_only", "steps_not_checked", "answer_from_option_letter")
 
 
-def scope_note(flags: list[str], verdict: str) -> str:
+# One line per argument status other than `reaches_answer`, under a CORRECT verdict (P2, DECISIONS §101): what the
+# solution-level reading is, in the trace's language.
+_ARGUMENT_NOTES = {
+    ArgumentStatus.CLAIMS_VERIFIED: "yazılan her iddia okundu ve doğrulandı, ama hiçbiri iddia edilen cevabı söylemiyor "
+                                    "(argument=claims_verified)",
+    ArgumentStatus.PARTLY_READ: "en az bir iddia okunmadı ya da karara bağlanmadı; çözüm düzeyinde onay yok "
+                                "(argument=partly_read, solution_verdict=UNKNOWN)",
+    ArgumentStatus.ANSWER_ONLY: "makinece okunabilir iddia yok; yalnız cevap denetlendi (argument=answer_only)",
+}
+
+
+def scope_note(flags: list[str], verdict: str, argument: ArgumentStatus | None = None) -> str:
     """One line saying what a positive verdict actually covers.
 
     A CORRECT verdict on a solution with no checkable step is an ANSWER-level statement, not a
     solution-level one. The flag alone is machine-readable; this is the human half, so nobody
-    reads 'CORRECT' off a trace and believes the reasoning was verified."""
+    reads 'CORRECT' off a trace and believes the reasoning was verified. `argument` (P2) adds one line for every
+    status but `reaches_answer`."""
     if verdict != "CORRECT":
         return ""
+    note = _ARGUMENT_NOTES.get(argument) if argument is not None else None
+    if argument == ArgumentStatus.ANSWER_ONLY and ("steps_not_checked" in flags or "answer_level_only" in flags):
+        note = None                                # the KAPSAM line below says it
+    note = f"\nÇÖZÜM: {note}." if note else ""
     parts = []
     if "steps_not_checked" in flags:
         parts.append("adım denetimi kapalıydı (run_steps=False)")
@@ -1251,14 +1269,73 @@ def scope_note(flags: list[str], verdict: str) -> str:
     if "answer_from_option_letter" in flags:
         parts.append("iddia yalnız şık harfinden okundu")
     if not parts:
-        return ""
+        return note
     return ("\nKAPSAM: bu CORRECT yalnız CEVAP düzeyindedir, çözümün geçerliliği hakkında değil — "
-            + "; ".join(parts) + ".")
+            + "; ".join(parts) + "." + note)
 
 
 # the task kinds whose certificates read a periodic side condition left unsolved on ℝ (cos(x) > 0) on a bounded
 # window around their point (review of d4e, R5): it was `given_not_applied` before any of them ran
 _WINDOWED_KINDS = frozenset({"derivative", "tangent_line", "antiderivative", "limit"})
+
+
+def argument_status(layers: list[LayerResult], flags: list[str],
+                    extra_gaps: list[str] | tuple[str, ...] = ()) -> tuple[ArgumentStatus, list[str]]:
+    """(status, gaps): what was read of the written argument (design P2 §2, §6; DECISIONS §101), from the step
+    layer's own evidence (`steps.deterministic.check_steps`, its `coverage` and each entry's status) and the flags.
+
+    Reads the problem IR's layers and the solver's own claims only: never a certificate's evidence (`truth`, ...) and
+    never a gold field. The one fact it takes from the certificates is whether a primary one passed: a `conclude` (or
+    an equation that defines the task's object) that the checkers could not decide but that restates the claimed answer
+    is read by that certificate, and counts as verified only when it passed.
+
+    `refuted`: the step layer refuted a step. `partly_read`: some claim was left unread or undecided, an aside was
+    refuted when read, a step's check timed out, a symbol was never tied, or path B downgraded steps (`extra_gaps`).
+    Otherwise `reaches_answer` when a verified claim states the claimed answer (an anchor), `claims_verified` when
+    none does, `answer_only` when nothing was there to read. The anchor is a descriptor, not a gate: one filler line
+    makes one (design P2 §4)."""
+    gaps: set[str] = {str(g.value if isinstance(g, ArgumentGap) else g) for g in extra_gaps}
+    step = next((la for la in reversed(layers) if la.layer == "steps.refute"), None)
+    if step is None:
+        gaps.add(ArgumentGap.STEPS_NOT_RUN.value if "steps_not_checked" in flags else ArgumentGap.NO_CLAIM.value)
+        partial = gaps & {ArgumentGap.STEPS_DOWNGRADED.value}
+        return (ArgumentStatus.PARTLY_READ if partial else ArgumentStatus.ANSWER_ONLY), sorted(gaps)
+    ev = step.evidence if isinstance(step.evidence, dict) else {}
+    if step.verdict == "fail":
+        return ArgumentStatus.REFUTED, sorted(gaps)
+    if "coverage" not in ev:
+        # the layer crashed (`layer_exception`) or came from a record without the reading: nothing was read
+        gaps.add(ArgumentGap.STEPS_NOT_RUN.value)
+        return ArgumentStatus.PARTLY_READ, sorted(gaps)
+    certified = any(la.primary and la.hard and la.verdict == "pass" for la in layers)
+    verified, anchored = 0, False
+    for e in ev.get("steps") or []:
+        acct = step_account(e, certified)
+        if acct == "UNREAD":
+            gaps.add((ArgumentGap.CLAIM_UNREAD_SYMBOL if unread_is_symbol(e) else ArgumentGap.CLAIM_UNDECIDED).value)
+        elif acct == "ASIDE_UNREAD":
+            gaps.add(ArgumentGap.UNCHECKED_KIND_CLAIM_UNREAD.value)
+        elif acct == "ASIDE_REFUTED":
+            gaps.add(ArgumentGap.UNCHECKED_KIND_CLAIM_REFUTED.value)
+        elif acct == "REFUTED":
+            return ArgumentStatus.REFUTED, sorted(gaps)
+        elif acct in ("V", "V_ASIDE"):
+            verified += 1
+            anchored = anchored or bool(e.get("anchor"))
+    step_flags = set(step.flags)
+    if STEP_CHECK_TIMED_OUT in step_flags:
+        gaps.add(ArgumentGap.STEP_CHECK_TIMED_OUT.value)
+    if STEP_SYMBOLS_UNBOUND in step_flags:
+        gaps.add(ArgumentGap.CLAIM_UNREAD_SYMBOL.value)
+    if STEP_CHECK_CRASHED in step_flags or "malformed_step_claim" in step_flags:
+        gaps.add(ArgumentGap.CLAIM_UNDECIDED.value)
+    if gaps:
+        return ArgumentStatus.PARTLY_READ, sorted(gaps)
+    if not verified:
+        return ArgumentStatus.ANSWER_ONLY, [ArgumentGap.NO_CLAIM.value]
+    if anchored:
+        return ArgumentStatus.REACHES_ANSWER, []
+    return ArgumentStatus.CLAIMS_VERIFIED, [ArgumentGap.NO_ANCHOR.value]
 
 
 def verify(problem_ir: ProblemIR | dict, solution: Solution | dict, seed: int = 0,
@@ -1270,18 +1347,22 @@ def verify(problem_ir: ProblemIR | dict, solution: Solution | dict, seed: int = 
 
 
 def fuse_layers(layers: list[LayerResult], extra_flags: list[str] | None = None, started: float | None = None,
-                versions_extra: dict[str, str] | None = None) -> VerificationResult:
-    """Fuse any list of layers (deterministic ones plus, in F3+, LLM-derived soft layers)."""
+                versions_extra: dict[str, str] | None = None,
+                extra_gaps: list[str] | tuple[str, ...] = ()) -> VerificationResult:
+    """Fuse any list of layers (deterministic ones plus, in F3+, LLM-derived soft layers). `extra_gaps`: argument
+    gaps the layers cannot see (path B's downgraded steps, `pipeline.run_pipeline`)."""
     fused = fuse(layers, extra_flags=extra_flags)
     total_ms = (time.perf_counter() - started) * 1000 if started else 0.0
     all_flags = list(fused["flags"]) + [f for f in (extra_flags or []) if f not in fused["flags"]]
-    trace = fused["trace"] + scope_note(all_flags, fused["verdict"]) + f"\nToplam süre: {total_ms:.0f} ms"
+    argument, gaps = argument_status(layers, all_flags, extra_gaps)
+    trace = fused["trace"] + scope_note(all_flags, fused["verdict"], argument) + f"\nToplam süre: {total_ms:.0f} ms"
     versions = _versions()
     if versions_extra:
         versions.update(versions_extra)
     return VerificationResult(verdict=fused["verdict"], confidence=fused["confidence"],
                               first_bad_step=fused["first_bad_step"], layers=layers,
-                              decision_trace=trace, versions=versions, flags=all_flags)
+                              decision_trace=trace, versions=versions, flags=all_flags,
+                              argument=argument, argument_gaps=gaps)
 
 
 # ℕ written without a mark: {1, 2, ...} or {0, 1, 2, ...}. The Turkish curriculum (and ISO 80000-2) puts 0

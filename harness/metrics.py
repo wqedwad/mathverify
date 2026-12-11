@@ -5,10 +5,16 @@ B-cell false rejection, D-cell detection, step-localisation accuracy.
 Two label views are reported:
   * answer-level  (A+B+C): is the CLAIMED ANSWER right?  (D excluded: its answer is right)
   * solution-level (all cells): is the SOLUTION valid?   (D counts as invalid)
+
+P2 (DECISIONS §101): the solution-level reading of the verifier is `solution_verdict` (CORRECT only when no
+machine-readable claim was left unread or undecided). Every existing key keeps reading `verdict`, unchanged; the new
+keys (`solution_level_strict`, `B_coverage_solution`, `D_false_accept_solution`, `argument_by_cell`) read
+`solution_verdict` and `argument`. A record without them (a run before P2) is read fail-closed: no solution-level
+CORRECT.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 
@@ -16,15 +22,24 @@ def _prec(tp: int, fp: int) -> float | None:
     return None if tp + fp == 0 else tp / (tp + fp)
 
 
+def solution_verdict(r: dict[str, Any]) -> str:
+    """The record's solution-level verdict (`VerificationResult.solution_verdict`). A record written before P2 has
+    none: its CORRECT is not a solution-level one (fail-closed), INCORRECT stays."""
+    v = r.get("solution_verdict")
+    if v is not None:
+        return v
+    return "INCORRECT" if r.get("verdict") == "INCORRECT" else "UNKNOWN"
+
+
 def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     """records: {"labels": {...}, "verdict": str, "confidence": float, "first_bad_step": int|None}"""
     out: dict[str, Any] = {"n": len(records)}
 
-    def block(rs: list[dict[str, Any]], label_fn) -> dict[str, Any]:
+    def block(rs: list[dict[str, Any]], label_fn, read=lambda r: r["verdict"]) -> dict[str, Any]:
         tp = fp = tn = fn = unk = 0
         for r in rs:
             truth = label_fn(r)
-            v = r["verdict"]
+            v = read(r)
             if v == "UNKNOWN":
                 unk += 1
             elif v == "CORRECT":
@@ -41,8 +56,8 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         return {"n": n, "CORRECT_tp": tp, "CORRECT_fp": fp, "INCORRECT_tn": tn, "INCORRECT_fn": fn, "UNKNOWN": unk,
                 "pos_precision": _prec(tp, fp), "neg_precision": _prec(tn, fn),
                 "coverage": (n - unk) / n if n else None,
-                "false_positives": [r["labels"]["id"] for r in rs if r["verdict"] == "CORRECT" and not label_fn(r)],
-                "false_negatives": [r["labels"]["id"] for r in rs if r["verdict"] == "INCORRECT" and label_fn(r)]}
+                "false_positives": [r["labels"]["id"] for r in rs if read(r) == "CORRECT" and not label_fn(r)],
+                "false_negatives": [r["labels"]["id"] for r in rs if read(r) == "INCORRECT" and label_fn(r)]}
 
     answer_ok = lambda r: r["labels"]["cell"] in ("A", "B", "D")      # noqa: E731
     solution_ok = lambda r: bool(r["labels"]["solution_is_correct"])  # noqa: E731
@@ -65,6 +80,12 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     out["B_coverage"] = (sum(1 for r in b if r["verdict"] != "UNKNOWN") / len(b)) if b else None
     out["D_detection"] = (sum(1 for r in d if r["verdict"] == "INCORRECT") / len(d)) if d else None
     out["D_false_accept"] = (sum(1 for r in d if r["verdict"] == "CORRECT") / len(d)) if d else None
+    # P2: the solution-level reading (`solution_verdict`) next to the unchanged keys above
+    out["solution_level_strict"] = block(records, solution_ok, solution_verdict)
+    out["B_coverage_solution"] = (sum(1 for r in b if solution_verdict(r) != "UNKNOWN") / len(b)) if b else None
+    out["D_false_accept_solution"] = (sum(1 for r in d if solution_verdict(r) == "CORRECT") / len(d)) if d else None
+    out["argument_by_cell"] = {c: dict(sorted(Counter(str(r.get("argument")) for r in rs).items()))
+                               for c, rs in sorted(by["cell"].items())}
     loc = [r for r in records if r["labels"].get("first_bad_step") and r["first_bad_step"] is not None]
     out["step_localisation"] = {
         "n_localised": len(loc),

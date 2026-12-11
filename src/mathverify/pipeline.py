@@ -126,9 +126,13 @@ def run_pipeline(question_tr: str, options: dict[str, str] | None = None, level:
     layers: list[LayerResult]
     layers, clean_flags = verify_layers(ir, solution, seed=seed)
     extra_flags += clean_flags
+    # path B: a claim the restructuring could not parse was moved into the text of a note and its claim emptied
+    # (`restructure_llm._sanitize_steps`), so it reads as prose. It is a claim nobody read: the argument is
+    # `partly_read`, never a solution-level CORRECT (P2, DECISIONS §101). The verdict is unchanged.
+    gaps = ["steps_downgraded"] if (pr.restructure or {}).get("downgraded_steps") else []
 
     # deterministic verdict before any LLM signal (used to interpret L4 disagreement)
-    base = fuse_layers(list(layers), extra_flags=list(extra_flags), started=t0)
+    base = fuse_layers(list(layers), extra_flags=list(extra_flags), started=t0, extra_gaps=gaps)
     pr.base_verdict = base.verdict
 
     # DECISIONS §17: the family that produced a solution may not judge it. Every judging layer
@@ -189,7 +193,8 @@ def run_pipeline(question_tr: str, options: dict[str, str] | None = None, level:
         pr.calls += rec["calls"]
         layers.append(lr)
 
-    pr.result = fuse_layers(layers, extra_flags=extra_flags, started=t0, versions_extra=llm_versions())
+    pr.result = fuse_layers(layers, extra_flags=extra_flags, started=t0, versions_extra=llm_versions(),
+                            extra_gaps=gaps)
     pr.flags = pr.result.flags
     pr.stage = "done"
     pr.latency_ms = (time.perf_counter() - t0) * 1000
