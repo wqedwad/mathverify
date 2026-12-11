@@ -2,6 +2,7 @@
 and every verifier-side judgement of that solver's work must come from different families."""
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import threading
@@ -12,7 +13,7 @@ from typing import Any, Protocol
 
 __all__ = ["LLMResponse", "LLMClient", "LLMError", "LLMFatalError", "LLMCreditError", "LLMAuthError",
            "extract_json", "PRICING", "cost_usd", "SpendLedger", "LEDGER", "cacheable", "canonical_model",
-           "same_model", "MEASUREMENT_MODELS"]
+           "same_model", "MEASUREMENT_MODELS", "LedgerScope"]
 
 
 class LLMError(RuntimeError):
@@ -170,16 +171,35 @@ class SpendLedger:
         self._replayed = 0.0
         self._served: Counter[str] = Counter()
         self._mismatch = 0
+        self._local = threading.local()
 
     def add(self, resp: "LLMResponse", requested_model: str | None = None) -> None:
         with self._lock:
             if resp.cached:
                 self._replayed += resp.cost_usd
-                return
-            self._fresh += resp.cost_usd
-            self._served[resp.model] += 1
-            if requested_model is not None and not same_model(resp.model, requested_model):
-                self._mismatch += 1
+            else:
+                self._fresh += resp.cost_usd
+                self._served[resp.model] += 1
+                if requested_model is not None and not same_model(resp.model, requested_model):
+                    self._mismatch += 1
+        for s in getattr(self._local, "scopes", ()):     # this thread's open scopes (`scope`)
+            s.add(resp)
+
+    @contextlib.contextmanager
+    def scope(self):
+        """Count what the calls made by THIS thread spend while the block runs (`LedgerScope`), next to the
+        process-wide totals. A harness that runs items in a thread pool reads one item's fresh cost from it: the
+        totals alone cannot attribute a cost to an item once workers overlap (P1, DECISIONS §102). Scopes nest; a
+        call made on another thread is not counted."""
+        s = LedgerScope()
+        stack = getattr(self._local, "scopes", None)
+        if stack is None:
+            stack = self._local.scopes = []
+        stack.append(s)
+        try:
+            yield s
+        finally:
+            stack.remove(s)
 
     def fresh_usd(self) -> float:
         with self._lock:
@@ -203,6 +223,24 @@ class SpendLedger:
             self._fresh = self._replayed = 0.0
             self._served.clear()
             self._mismatch = 0
+
+
+class LedgerScope:
+    """Fresh and replayed spend of the calls one thread made inside `SpendLedger.scope`."""
+
+    def __init__(self) -> None:
+        self.fresh_usd = 0.0
+        self.replayed_usd = 0.0
+        self.fresh_calls = 0
+        self.replayed_calls = 0
+
+    def add(self, resp: "LLMResponse") -> None:
+        if resp.cached:
+            self.replayed_usd += resp.cost_usd
+            self.replayed_calls += 1
+        else:
+            self.fresh_usd += resp.cost_usd
+            self.fresh_calls += 1
 
 
 LEDGER = SpendLedger()

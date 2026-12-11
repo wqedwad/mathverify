@@ -20,7 +20,7 @@ from .llm import llm_versions, LLMFatalError, same_vendor_pairing
 from .types import VerificationResult, LayerResult
 from .verifier import verify_layers, fuse_layers
 
-__all__ = ["run_pipeline", "PipelineResult"]
+__all__ = ["run_pipeline", "PipelineResult", "extraction_flags"]
 
 
 @dataclass
@@ -47,6 +47,23 @@ class PipelineResult:
         d = asdict(self)
         d["result"] = self.result.to_dict() if self.result else None
         return d
+
+
+def extraction_flags(rounds: list[dict[str, Any]]) -> list[str]:
+    """The note flags an accepted extraction adds to every verdict on its IR: how many repair rounds it took and
+    whether a judge only just passed it. Shared with `harness/run_p1.py`, which verifies five claims on one IR."""
+    flags = ["ir_extracted"]
+    if same_vendor_pairing():
+        flags.append("roundtrip_same_vendor")
+    n_rounds = len(rounds)
+    if n_rounds == 2:
+        flags.append("ir_repaired_once")
+    elif n_rounds >= 3:
+        flags.append("ir_repaired_twice")
+    last = rounds[-1].get("roundtrip", {}) if rounds else {}
+    if any((j.get("score") or 0) == 9 for j in last.get("judges", {}).values()):
+        flags.append("roundtrip_borderline")
+    return flags
 
 
 def _unknown_result(layer: str, reason: str, flags: list[str], started: float) -> VerificationResult:
@@ -79,17 +96,7 @@ def run_pipeline(question_tr: str, options: dict[str, str] | None = None, level:
             pr.latency_ms = (time.perf_counter() - t0) * 1000
             return pr
         ir = ex.ir
-        extra_flags.append("ir_extracted")
-        if same_vendor_pairing():
-            extra_flags.append("roundtrip_same_vendor")
-        n_rounds = len(ex.rounds)
-        if n_rounds == 2:
-            extra_flags.append("ir_repaired_once")
-        elif n_rounds >= 3:
-            extra_flags.append("ir_repaired_twice")
-        last = ex.rounds[-1].get("roundtrip", {}) if ex.rounds else {}
-        if any((j.get("score") or 0) == 9 for j in last.get("judges", {}).values()):
-            extra_flags.append("roundtrip_borderline")
+        extra_flags += extraction_flags(ex.rounds)
     pr.ir = ir
 
     # ---- intake: solution --------------------------------------------------------------
