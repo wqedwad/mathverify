@@ -193,3 +193,45 @@ def test_render_states_the_domain_restriction_when_present():
     ir = copy.deepcopy(IR_OK)
     ir["domain_of_discourse"] = "a > 10"
     assert "Domain restriction stated by the problem: a > 10" in render_ir(ir)
+
+
+# ------------------------------------------------------------------ judge failures (panel, measurement round 3, K1)
+def test_a_judge_api_failure_is_not_a_failed_roundtrip():
+    """A round-trip that fails only because a judge call failed on the API says nothing about the IR. It must
+    reach the harness as a provider failure ('llm_error: …', which `run_f3._not_measured` takes out of the
+    denominator), not as 'roundtrip_failed', which would count as a verifier UNKNOWN. The repair loop must not
+    spend another extraction on it either: the IR was not found wrong."""
+    a, m = pin({"ir_extract": ir_reply(IR_OK), "roundtrip_judge": judge_reply(10)},
+               {"roundtrip_judge": LLMError("meta API error 503: overloaded")})
+    res = extract_ir(Q, OPTS, "TYT", max_repairs=2)
+    assert not res.accepted
+    assert res.reason.startswith("llm_error") and "roundtrip_judge" in res.reason
+    assert "overloaded" in res.reason
+    assert a.count("ir_extract") == 1, "no repair round for an API failure"
+    assert res.rounds[-1]["roundtrip"]["judges"]["meta"].get("llm_error") is True
+
+
+def test_a_judge_that_scored_low_keeps_the_failure_a_measurement():
+    """When one judge failed on the API but the other scored below the threshold, the IR was found unfaithful
+    regardless: that stays a genuine round-trip failure (and the repair loop runs)."""
+    a, _ = pin({"ir_extract": ir_reply(IR_OK), "roundtrip_judge": judge_reply(5, ["units dropped"])},
+               {"roundtrip_judge": LLMError("meta API error 503: overloaded")})
+    res = extract_ir(Q, OPTS, "TYT", max_repairs=1)
+    assert not res.accepted and res.reason == "roundtrip_failed"
+    assert a.count("ir_extract") == 2
+
+
+def test_a_judge_reply_without_json_is_still_a_roundtrip_failure():
+    """No parseable JSON is the model's answer, not an API failure: it stays in the denominator."""
+    pin({"ir_extract": ir_reply(IR_OK), "roundtrip_judge": judge_reply(10)}, {"roundtrip_judge": None})
+    res = extract_ir(Q, OPTS, "TYT", max_repairs=0)
+    assert not res.accepted and res.reason == "roundtrip_failed"
+
+
+def test_an_api_failure_beside_a_reply_without_json_stays_a_measurement():
+    """One judge failed on the API, the other replied without JSON: the answering judge did not pass the IR,
+    so the failure stays in the denominator (taking it out would make coverage read too high)."""
+    pin({"ir_extract": ir_reply(IR_OK), "roundtrip_judge": None},
+        {"roundtrip_judge": LLMError("meta API error 503: overloaded")})
+    res = extract_ir(Q, OPTS, "TYT", max_repairs=0)
+    assert not res.accepted and res.reason == "roundtrip_failed"

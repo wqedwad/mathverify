@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..llm import get_client, LLMError
+from ..llm import get_client, judge_families, LLMError
 from ..llm.schemas import JUDGE_SCHEMA
 from .prompts import JUDGE_SYSTEM
 
@@ -114,7 +114,7 @@ def render_ir(ir: dict[str, Any]) -> str:
 
 
 def judge_roundtrip(question_tr: str, options: dict[str, str] | None, ir: dict[str, Any],
-                    families: tuple[str, ...] = ("anthropic", "meta"), threshold: int = 9,
+                    families: tuple[str, ...] | None = None, threshold: int = 9,
                     effort: str = "high") -> dict[str, Any]:
     q = question_tr.strip()
     if options:
@@ -123,6 +123,9 @@ def judge_roundtrip(question_tr: str, options: dict[str, str] | None, ir: dict[s
     user = (f"## Original question (Turkish)\n{q}\n\n## Formalisation (rendered)\n{rendered}\n\n"
             f"## Formalisation (raw IR JSON)\n{json.dumps(ir, ensure_ascii=False)}\n\n"
             "Audit the formalisation. Reply in JSON.")
+    # The active profile's judge families, never a literal pair: under anthropic_only a literal ("anthropic",
+    # "meta") would call a family with no key on every item.
+    families = tuple(families) if families is not None else judge_families()
     out: dict[str, Any] = {"rendered": rendered, "judges": {}, "calls": 0, "cost_usd": 0.0, "passed": False}
     scores = []
     for fam in families:
@@ -145,6 +148,8 @@ def judge_roundtrip(question_tr: str, options: dict[str, str] | None, ir: dict[s
                                   "model": r.model, "cached": r.cached}
             scores.append(score)
         except LLMError as e:
-            out["judges"][fam] = {"score": None, "error": str(e)[:200]}
+            # Marked apart from a reply without JSON: an API failure says nothing about the IR, so the
+            # extraction loop reports it as a provider failure, not as an unfaithful formalisation.
+            out["judges"][fam] = {"score": None, "error": str(e)[:200], "llm_error": True}
     out["passed"] = bool(scores) and len(scores) == len(families) and all(s is not None and s >= threshold for s in scores)
     return out

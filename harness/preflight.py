@@ -7,7 +7,8 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_ENV = {"anthropic": "MATHVERIFY_ANTHROPIC_MODEL", "meta": "MATHVERIFY_META_MODEL"}
+MODEL_ENV = {"anthropic": "MATHVERIFY_ANTHROPIC_MODEL", "meta": "MATHVERIFY_META_MODEL",
+             "anthropic_b": "MATHVERIFY_ANTHROPIC_B_MODEL"}
 
 
 def may_spend() -> bool:
@@ -78,6 +79,25 @@ def provider_client(family: str):
     return ov, not getattr(ov, "scripted", False)
 
 
+def check_reachable(families) -> list[str]:
+    """Every family the run needs can be called. The round-trip audit needs both judge families (`judge_families`):
+    without one, every extraction fails on that judge, and since an API failure is not a measurement
+    (`run_f3._not_measured`), a whole paid run would measure nothing. Anthropic is not checked here: its SDK also
+    signs in from a profile with no key in the environment (`may_spend`), and neither is anthropic_b, which uses the
+    same credentials; a pinned client counts as reachable."""
+    from mathverify.llm import available_families, vendor_of
+    have = set(available_families())
+    problems = []
+    for fam in families:
+        # decided by vendor: anthropic_b uses the Anthropic credentials, which may come from a profile on disk
+        if vendor_of(fam) == "anthropic" or fam in have or provider_client(fam)[0] is not None:
+            continue
+        key = {"meta": "META_MODEL_API_KEY"}.get(fam, f"the {fam} key")
+        problems.append(f"{key} is not set: the {fam} family judges every extraction (round-trip), so the run "
+                        "would measure nothing")
+    return problems
+
+
 def check_family(family: str) -> list[str]:
     """The model check for one family, also when the model is pinned through an override (the override's own
     `model`, not the environment, is what the run would call)."""
@@ -93,3 +113,31 @@ def check_family(family: str) -> list[str]:
     if m not in MEASUREMENT_MODELS:
         return [f"pinned {family} client model {m!r} is not in llm.base.MEASUREMENT_MODELS"]
     return []
+
+
+def _family_model(family: str) -> str:
+    pinned, _ = provider_client(family)
+    if pinned is not None:
+        return str(getattr(pinned, "model", "") or "")
+    return (os.environ.get(MODEL_ENV[family]) or "").strip()
+
+
+def check_distinct_judges(families) -> list[str]:
+    """The judge families call different models. With one model the second judge would get the same request as the
+    first, the cache would replay the first judge's answer, and the round-trip would be one judgement counted twice
+    (DECISIONS §96). Only same-vendor pairs can collide; an unnamed model is `check_models`' problem."""
+    from mathverify.llm import vendor_of
+    from mathverify.llm.base import canonical_model
+    seen: dict[tuple[str, str], str] = {}
+    problems = []
+    for fam in families:
+        m = _family_model(fam)
+        if not m:
+            continue
+        k = (vendor_of(fam), canonical_model(m))
+        if k in seen:
+            problems.append(f"the {seen[k]} and {fam} families both call {m}: the two round-trip judges must be "
+                            "different models")
+        else:
+            seen[k] = fam
+    return problems

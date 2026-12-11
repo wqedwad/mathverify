@@ -27,6 +27,7 @@ reached is still paid for and reported.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import random
 import re
@@ -100,6 +101,20 @@ def stratified_sample(items, n: int, seed: int):
     return out
 
 
+def judge_split(records, threshold: int = 9) -> dict:
+    """Items whose last round-trip round had a score from every judge and the judges fell on opposite sides of the
+    threshold. A judge that failed on the API or gave no score is not counted on either side."""
+    both = split = 0
+    for r in records:
+        sc = [v for v in (r.get("judge_scores") or {}).values()]
+        if len(sc) < 2 or any(v is None for v in sc):
+            continue
+        both += 1
+        if len({v >= threshold for v in sc}) > 1:
+            split += 1
+    return {"both_scored": both, "split": split}
+
+
 def _may_spend() -> bool:
     return preflight.may_spend()
 
@@ -111,9 +126,16 @@ def _preflight(args, paid: bool) -> list[str]:
     problems = preflight.check_tag(Path(args.out), args.tag, args.overwrite)
     if not paid:
         return problems
-    from mathverify.llm import available_families
-    fams = ["anthropic"] + (["meta"] if "meta" in available_families() else [])
-    return (problems + preflight.check_cap(args.max_cost) + [p for f in fams for p in preflight.check_family(f)]
+    try:
+        from mathverify.llm import judge_families
+        fams = list(dict.fromkeys(["anthropic", *judge_families()]))
+    except ValueError as e:                       # an unknown MATHVERIFY_FAMILY_PROFILE
+        return problems + [str(e)]
+    # Every family the run calls: the extractor's and both judges' (the round-trip needs each of them; the L6
+    # meta-verifier's family is the judges' second one). A family missing here used to be skipped, which let a run
+    # without a Meta key start and fail every extraction.
+    return (problems + preflight.check_cap(args.max_cost) + preflight.check_reachable(fams)
+            + [p for f in fams for p in preflight.check_family(f)] + preflight.check_distinct_judges(fams)
             + preflight.check_cache(getattr(args, "resume_cache", False)))
 
 
@@ -131,6 +153,38 @@ def _not_measured(r) -> bool:
     return (bool(set(flags) & set(_NOT_A_MEASUREMENT))
             or any(str(f).startswith("ir_reason:llm_error") for f in flags)
             or str(r.get("ir_reason") or "").startswith("llm_error"))
+
+
+def _api_failed(errors) -> bool:
+    """A layer's call failed on the API (the layers record it as 'llm: …'; a reply without JSON is not this)."""
+    return any(str(e).startswith("llm:") for e in (errors or []))
+
+
+def layer_api_failures(records) -> dict:
+    """Items where L4, L5 or L6 failed on the API but the item still got a verdict (measurement round 3). Such a
+    failure does not make the verdict UNKNOWN: the layer simply did not check, so the verdict rests on the layers
+    that ran. It is a measurement and stays in the denominator, but the report has to say how many verdicts lack a
+    layer and what those verdicts were, or a CORRECT without its cross-check reads like one with it."""
+    out: dict[str, dict] = {}
+    for layer, failed in (("l4", lambda r: _api_failed((r.get("l4") or {}).get("errors"))),
+                          ("l5", lambda r: bool((r.get("l5") or {}).get("api_errors"))),
+                          ("l6", lambda r: _api_failed((r.get("l6") or {}).get("errors")))):
+        hit = [r for r in records if not _not_measured(r) and failed(r)]
+        out[layer] = {"items": len(hit), "verdicts": dict(Counter(r.get("verdict") for r in hit)),
+                      "ids": [r["labels"]["id"] for r in hit][:20]}
+    return out
+
+
+def measured_summary(records) -> dict:
+    """The run's rates over measurements only (panel, measurement round 3): an UNKNOWN that a provider or harness
+    failure caused is counted apart, not as the verifier abstaining; layers that failed on the API but left a
+    verdict are listed apart (`layer_api_failures`)."""
+    measured = [r for r in records if not _not_measured(r)]
+    out = summarize(measured)
+    out["not_measured"] = {"items": len(records) - len(measured),
+                           "ids": [r["labels"]["id"] for r in records if _not_measured(r)][:50]}
+    out["layer_api_failures"] = layer_api_failures(records)
+    return out
 
 
 def question_level(records) -> dict:
@@ -161,11 +215,40 @@ def _account(args, rec) -> None:
             args.stop.set()
 
 
+def question_order(items) -> list:
+    """Items interleaved by question (round-robin over question texts, first appearance order): the cells of one
+    question share its extraction, so placing them apart lets the per-question lock below serialise them without
+    idling the workers."""
+    groups: dict[str, list] = {}
+    for it in items:
+        groups.setdefault(_question_key(it.get("question_tr")), []).append(it)
+    out, queues = [], [list(g) for g in groups.values()]
+    while any(queues):
+        for q in queues:
+            if q:
+                out.append(q.pop(0))
+    return out
+
+
+def _question_lock(args, it):
+    locks = getattr(args, "question_locks", None)
+    if locks is None:
+        return contextlib.nullcontext()
+    with args.question_locks_guard:
+        return locks.setdefault(_question_key(it.get("question_tr")), threading.Lock())
+
+
 def run_item(it, args):
+    """One item. Items of one question run one after another (DECISIONS §96 f): the LLM cache has no single-flight,
+    so two workers extracting the same question at once would both pay for it, and the calibration's per-question
+    cost would be counted twice."""
     stop = getattr(args, "stop", None)
     if stop is not None and stop.is_set():       # the run was stopped: no new paid call
         return {"labels": split_for_verifier(it)[2], "skipped": True}
-    rec = _run_item(it, args)
+    with _question_lock(args, it):
+        if stop is not None and stop.is_set():   # stopped while waiting for the question's other cell
+            return {"labels": split_for_verifier(it)[2], "skipped": True}
+        rec = _run_item(it, args)
     _account(args, rec)
     return rec
 
@@ -176,7 +259,9 @@ def _run_item(it, args):
     from mathverify.extract import EXEMPLAR_IDS
     from mathverify.llm import LLMFatalError
     ir_hand, sol, labels = split_for_verifier(it)
-    rec = {"labels": labels, "exemplar": it["id"] in EXEMPLAR_IDS, "question_key": _question_key(it.get("question_tr"))}
+    from mathverify.llm import same_vendor_pairing
+    rec = {"labels": labels, "exemplar": it["id"] in EXEMPLAR_IDS, "question_key": _question_key(it.get("question_tr")),
+           "roundtrip_same_vendor": same_vendor_pairing()}
     t0 = time.perf_counter()
     try:
         v_hand = verify(ir_hand, sol)
@@ -195,7 +280,10 @@ def _run_item(it, args):
             "judge_scores": {f: j.get("score") for f, j in last_rt.get("judges", {}).items()},
             "ir_task_kind": (pr.ir or {}).get("task", {}).get("kind"), "hand_task_kind": ir_hand["task"]["kind"],
             "l4": {k: pr.resolve.get(k) for k in ("family", "model", "verdict", "errors")} if pr.resolve else None,
-            "l5": {k: pr.metamorphic.get(k) for k in ("applicable", "n", "failed", "passed", "undecided")} if pr.metamorphic else None,
+            "l5": ({**{k: pr.metamorphic.get(k) for k in ("applicable", "n", "failed", "passed", "undecided")},
+                    "api_errors": sum(1 for v in pr.metamorphic.get("variants") or []
+                                      if str(v.get("error") or "").startswith("llm:"))}
+                   if pr.metamorphic else None),
             "l6": _l6_record(pr) if pr.critic else None,
             "cost_usd": round(pr.cost_usd, 4), "calls": pr.calls, "ms": pr.latency_ms,
             "layers": [{"layer": l.layer, "verdict": l.verdict, "reason": l.evidence.get("reason"), "flags": l.flags} for l in r.layers],
@@ -237,6 +325,13 @@ def render_md(s, records, args):
     if s.get("served_mismatches"):
         md += (f"> **Model uyuşmazlığı:** {s['served_mismatches']} çağrıda hizmet veren model istenen modelden farklı "
                f"({s.get('served_models')}); bu çağrılar önbelleğe yazılmadı.\n\n")
+    if s.get("roundtrip_same_vendor"):
+        jm = s.get("judge_models") or {}
+        md += ("> **Tek sağlayıcı (Anthropic): gidiş-dönüş iki Anthropic modeliyle, çapraz aile değil** "
+               f"({', '.join(f'{f}: `{m}`' for f, m in jm.items())}). İki hakem aynı şirketin modelleri olduğundan "
+               "hataları birlikte yapma olasılıkları daha yüksektir; bu yüzden kabul oranı ve karar uyumu çapraz aile "
+               "koşusundan daha zayıf okunur ve önceki çapraz aile koşularıyla (18 Eylül, K4) kıyaslanmaz. Eşik "
+               "gevşetilmedi (iki hakem de ≥ 9). DECISIONS §96.\n\n")
     md += f"Öğe: **{n}** (örnekler {'dahil' if args.include_exemplars else 'hariç'}) · L4 {'kapalı' if args.no_l4 else 'açık'} · L5 {'kapalı' if args.no_l5 else 'açık'}\n\n"
     acc = [r for r in records if r.get("ir_accepted")]
     md += "## IR çıkarımı (L0/L1)\n\n"
@@ -254,7 +349,17 @@ def render_md(s, records, args):
     md += f"- Görev türü elle yazılanla aynı: {same_kind}/{len(acc)}\n"
     agree = sum(1 for r in acc if r.get("verdict") == r.get("hand_verdict"))
     md += f"- **Karar uyumu (çıkarılan IR vs elle IR, kabul edilenlerde): {agree}/{len(acc)} = {fmt(agree/len(acc) if acc else None)}**\n"
-    md += "\n## Otomatik hattın kararları (etiketlere karşı)\n\n| Görünüm | n | Pozitif precision | Negatif precision | Kapsama | Sayımlar |\n|---|---|---|---|---|---|\n"
+    # Two rows that test the round-trip audit with no extra call: an accepted IR whose verdict differs from the hand
+    # IR's is a formalisation the judges let through, and a split between the judges shows how independent they are.
+    md += f"- Kabul edilen ama kararı elle IR'dan ayrılan öğe: **{len(acc) - agree}**\n"
+    split = judge_split(records)
+    md += (f"- Hakemlerin ayrıştığı öğe (biri ≥ 9, öteki < 9; son turda, iki puan da varken): **{split['split']}"
+           f"/{split['both_scored']}**\n")
+    nm = (s.get("not_measured") or {}).get("items", 0)
+    md += "\n## Otomatik hattın kararları (etiketlere karşı)\n\n"
+    md += (f"Tablo yalnız ölçümleri sayar: sağlayıcı ya da düzenek hatasıyla UNKNOWN kalan **{nm}** öğe paydada "
+           f"değil (aşağıdaki listede `ölçüm değil` diye işaretli).\n\n")
+    md += "| Görünüm | n | Pozitif precision | Negatif precision | Kapsama | Sayımlar |\n|---|---|---|---|---|---|\n"
     from harness.run_eval import _blk
     md += _blk("Cevap düzeyi (A+B+C)", s["answer_level_ABC"])
     md += _blk("Çözüm düzeyi (A+B+C+D)", s["solution_level_ABCD"])
@@ -273,6 +378,11 @@ def render_md(s, records, args):
     md += "- Bayraklar: " + ", ".join(f"{k}: {v}" for k, v in sorted(fl.items())) + "\n"
     l4v = Counter((r.get("l4") or {}).get("verdict") for r in records if r.get("l4"))
     md += f"- L4 yeniden çözücünün kendi çözümünün deterministik kararı: {dict(l4v)}\n"
+    laf = s.get("layer_api_failures") or {}
+    if any(v["items"] for v in laf.values()):
+        md += ("- **Katmanı API hatasıyla çalışmayan ama karar alan öğe** (karar kalan katmanlara dayanır): "
+               + "; ".join(f"{k.upper()} {v['items']} öğe {v['verdicts']}" for k, v in laf.items() if v["items"])
+               + "\n")
     l5 = [r["l5"] for r in records if r.get("l5") and r["l5"].get("applicable")]
     if l5:
         md += f"- L5 uygulanabilen öğe: {len(l5)}; başarısız yöntem (≥2/3): {sum(1 for x in l5 if x['failed'] >= 2)}; D hücresinde yakalanan: " \
@@ -350,7 +460,8 @@ def render_md(s, records, args):
     for r in records:
         ok = _expected_ok(r["labels"], r.get("verdict"))
         if ok is not True:
-            md += (f"- {r['labels']['id']} ({r['labels']['cell']}): {r.get('verdict')} [hand={r.get('hand_verdict')}] "
+            md += (f"- {r['labels']['id']} ({r['labels']['cell']}): {r.get('verdict')}"
+                   f"{' (ölçüm değil)' if _not_measured(r) else ''} [hand={r.get('hand_verdict')}] "
                    f"ir={r.get('ir_accepted')}/{r.get('ir_reason')} kind={r.get('ir_task_kind')} vs {r.get('hand_task_kind')} "
                    f"flags={r.get('flags')} {('ERR ' + r['error']) if r.get('error') else ''}\n")
     return md
@@ -367,7 +478,7 @@ def main(argv=None):
     ap.add_argument("--no-l4", action="store_true")
     ap.add_argument("--no-l5", action="store_true")
     ap.add_argument("--no-l6", action="store_true", help="F4 kritik + meta-doğrulama katmanını kapat")
-    ap.add_argument("--solver-family", choices=["anthropic", "meta"], default=None,
+    ap.add_argument("--solver-family", choices=["anthropic", "meta", "anthropic_b"], default=None,
                     help="çözümleri üreten aile (DECISIONS §17). Verilmezse yargılayan katmanlar "
                          "varsayılana düşer ve her kayda `solver_family_unknown` bayrağı konur; "
                          "gerçek bir AI çözücünün çıktıları ölçülürken BU BAYRAK VERİLMELİDİR.")
@@ -422,6 +533,8 @@ def main(argv=None):
     spent = 0.0
     args.stop, args.lock, args.ledger_start = threading.Event(), threading.Lock(), LEDGER.fresh_usd()
     replay_start = LEDGER.replayed_usd()
+    args.question_locks, args.question_locks_guard = {}, threading.Lock()
+    items = question_order(items)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futs = {pool.submit(run_item, it, args): it for it in items}
         # After a stop the loop keeps collecting: a call already running when the run stopped is paid for, so its
@@ -476,7 +589,7 @@ def main(argv=None):
                     + (f" ERR {rec['error']}" if rec.get("error") else ""))
             print(line, flush=True)
     records.sort(key=lambda r: r["labels"]["id"])
-    summary = summarize(records)
+    summary = measured_summary(records)
     summary["total_ms"] = (time.perf_counter() - t_all) * 1000
     summary["aborted"] = aborted
     summary["spent_usd"] = round(LEDGER.fresh_usd() - args.ledger_start, 4)
@@ -486,6 +599,11 @@ def main(argv=None):
     summary["skipped"] = skipped
     summary["served_models"] = LEDGER.served_models()
     summary["served_mismatches"] = LEDGER.served_mismatches()
+    from mathverify.llm import family_profile, judge_families, same_vendor_pairing, llm_versions
+    summary["family_profile"] = family_profile()
+    summary["roundtrip_same_vendor"] = same_vendor_pairing()
+    _vers = llm_versions()
+    summary["judge_models"] = {f: _vers.get(f"llm.{f}") for f in judge_families()}
     summary["question_level"] = question_level(records)
     summary["excluded_by_question"] = excluded_by_question
     summary["sample"] = {"n": args.sample, "seed": args.seed} if args.sample else None

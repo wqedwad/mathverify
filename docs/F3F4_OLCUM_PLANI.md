@@ -129,6 +129,12 @@ değeri koşudan önce tek bir değer olarak DECISIONS'a yazılır (panel F6). 1
 koşusu 218 öğenin yalnız 64'ünü tam hattan geçirebildi ve 14,47 $ tuttu; tam hattın öğe başı maliyeti bu yüzden
 bilinmiyor, kalibrasyon ölçer. Tahmin satırları bu belirsizlikle okunmalı.
 
+**Düzeltme (11 Aralık 2026).** Bu tablo Meta ailesi ve 60 $ ile kuruldu. Meta anahtarı yok ve sahibi bütçeyi yalnız
+Anthropic için 37 $ ile sınırladı; geçerli yapılandırma ve aşama sınırları DECISIONS §96'da (0: 1 $, 1: 5 $, 2: 16 $,
+3: 10 $, 4 yalnız S2b: 2 $; 3 $ pay; S2a iptal). Koşu `MATHVERIFY_FAMILY_PROFILE=anthropic_only` ve
+`MATHVERIFY_ANTHROPIC_B_MODEL=claude-fable-5-2` ile yapılır; gidiş-dönüş iki Anthropic modeliyle olduğundan sonuç
+çapraz aile koşusundan daha zayıf okunur.
+
 ## 5. Durdurma kuralları (önceden sabit)
 
 1. **Bütçe**: bir aşamanın sınırı dolarsa aşama durur; kısmi sonuç yalnız "kısmi" etiketiyle raporlanır, oran iddiası yapılmaz.

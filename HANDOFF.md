@@ -78,8 +78,12 @@ eski** (18 Eylül, 218 öğenin 64'ü). F4 (kritik + meta-doğrulama): kod tamam
 5. **Sembol sorusu karara bağlandı** (10 Aralık, karar A, DECISIONS §95 madde 7): istem bu turda değişmez; K4'ün 4 haksız reddi ayrı sınıf.
 6. **F3/F4** (`docs/F3F4_OLCUM_PLANI.md`; harcama ve `master` birleştirmesi kullanıcı onayı bekler): panel şartlarının teyidi → aşama 0 duman
    (≤ 1 $) → aşama 1 kalibrasyon (`run_f3 --sample 20 --seed 20261210 --workers 3 --max-cost 5 --tag f3_kalib`, ≤ 5 $) → rapor → aşama 2'den önce
-   kapsam etiketi dosyası, S2b üreteci ve mühürlü küme yazılır. Toplam tavan 60 $. Ön kontrol: `MATHVERIFY_ANTHROPIC_MODEL` açık ve fiyatlı, koşuya özel
-   `MATHVERIFY_LLM_CACHE_DIR`. Aynı koşuda SS-OT-1 (çıkarıcının "esas argüman"ı `arg` mı `atan2` mı) ölçülür.
+   kapsam etiketi dosyası, S2b üreteci ve mühürlü küme yazılır. ~~Toplam tavan 60 $.~~ **Düzeltme (11 Aralık):** harcama onaylandı, kesin tavan
+   37 $, yalnız Anthropic (Meta anahtarı yok); aşamalar ve yapılandırma DECISIONS §96 (0: 1 $, 1: 5 $, 2: 16 $, 3: 10 $, 4 yalnız S2b: 2 $).
+   Ortam: `MATHVERIFY_FAMILY_PROFILE=anthropic_only`, `MATHVERIFY_ANTHROPIC_MODEL=claude-opus-5-5`,
+   `MATHVERIFY_ANTHROPIC_B_MODEL=claude-fable-5-2`, koşuya özel `MATHVERIFY_LLM_CACHE_DIR`; ön kontrol iki hakem modelinin farklı olmasını
+   ister. Koşu sahibinin bilgisayarında (anahtar orada `.env`'de; bulut oturumu anahtar almaz). Aynı koşuda SS-OT-1 (çıkarıcının "esas
+   argüman"ı `arg` mı `atan2` mı) ölçülür.
 7. **YKS 2025–2026 matematik ölçümü:** birleştirmeden sonra, ayrı sohbette, abonelikle (DECISIONS §87).
 8. **V19'a dokunulmaz** (kullanıcı: "sonra çözeceğiz"). İsteğe bağlı: başka aileden çözücü (K4 e); önyükleyici 250 → 275 s (B1–B2); kapsama işleri (§4.2); eksik
    yedek etiketleri (PR #3, #4, #9, #10, #12–#14 öncesi, §6).
@@ -189,8 +193,8 @@ analiz; "%1'in altında" bu setle erişilemez, bilinen sınır). K1–K3 tarihç
 Verilmiş kararlar: depo bir başvuru için herkese açılır (24 Kasım, §93; 8 Ekim'in "açılmayacak" kararının yerine); A+ (15 Ekim, §89); durma kuralı (22 Ekim, §92); PR #15 ile birleştirme (3 Kasım). Açık sorular:
 
 1. Yedek etiketleri ve yerel bundle'lar ne zaman silinebilir (sormadan silinmez, §6)? (Uzak dallar ve `refs/arac/bulut-v1` 3 Kasım'da silindi.)
-2. F3/F4 harcaması: plan aşamalı, toplam tavan 60 $ (`docs/F3F4_OLCUM_PLANI.md` §4); ilk istenen onay aşama 0–1 (≤ 6 $). 10 Aralık dalının `master`a
-   birleştirilmesi de onay bekler.
+2. **Cevaplandı (11 Aralık):** F3/F4 harcamasına evet, kesin tavan 37 $, yalnız Anthropic (§96). 10 Aralık dalının `master`a birleştirilmesi hâlâ
+   onay ve Lean'li `--full` bekler.
 3. **Cevaplandı (10 Aralık, karar A, §95 madde 7):** istem bu turda sembol anlamı vermez. Açık kalan: yanlış onay direnci için hangi çözücü (S2a)?
 4. Lisans MIT (ajanın seçimi, kullanıcı "ekle" dedi; §94): başka lisans istenir mi? CI Lean'siz test takımını koşar; Lean'li CI istenir mi (~10 GB araç)?
 5. Sınırlar: `tyt-prob-018` kuralı F4'ten sonra daraltılsın mı (V1)? Çözücü sembolü adımları sınır mı, sembol tanımı mı (V2)? Çekimserlik yeter mi (V3)?

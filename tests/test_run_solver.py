@@ -359,8 +359,9 @@ def test_run_solver_refuses_an_existing_tag_and_a_haiku_pinned_client(tmp_path, 
 def test_run_f3_checks_a_pinned_provider_client_too(tmp_path, monkeypatch):
     import mathverify.llm as llm
     from harness import run_f3
-    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic"])
+    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic", "meta"])
     monkeypatch.setenv("MATHVERIFY_ANTHROPIC_MODEL", "claude-opus-5-5")
+    monkeypatch.setenv("MATHVERIFY_META_MODEL", "muse-spark-1.3")
     monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", str(tmp_path / "own_cache"))
     args = SimpleNamespace(max_cost=5.0, out=str(tmp_path), tag="t", overwrite=False, resume_cache=False)
     assert run_f3._preflight(args, paid=True) == []

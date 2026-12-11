@@ -16,3 +16,5 @@ reports/*.json
 .env
 .env.*
 llm_cache/*.tmp
+# The F3/F4 measurement's own LLM caches (harness/run_stage.py); kept out until the owner decides to publish them.
+/olcum_cache/

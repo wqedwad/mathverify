@@ -205,6 +205,18 @@ def extract_ir(question_tr: str, options: dict[str, str] | None = None, level_hi
         if audit["passed"]:
             res.ir, res.accepted, res.reason = ir, True, "roundtrip_passed"
             break
+        failed_api = [fam for fam, j in audit["judges"].items() if j.get("llm_error")]
+        # Every judge that answered must have passed it: a low score or a reply without JSON is the model's
+        # answer and keeps the failure a measurement (coverage would read too high otherwise).
+        others_passed = all(j.get("score") is not None and j["score"] >= ROUNDTRIP_THRESHOLD
+                            for j in audit["judges"].values() if not j.get("llm_error"))
+        if failed_api and others_passed:
+            # Only an API failure kept the audit from passing: the IR was not found unfaithful. Report it as a
+            # provider failure (the harness takes it out of the denominator) and spend no repair round on it.
+            res.ir = ir
+            res.reason = "llm_error: roundtrip_judge " + "; ".join(
+                f"[{fam}] {audit['judges'][fam].get('error', '')}" for fam in failed_api)
+            break
         disc = []
         for fam, j in audit["judges"].items():
             if j.get("score") is not None and j["score"] < ROUNDTRIP_THRESHOLD:

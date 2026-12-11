@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Any
 
 from .certify.base import unknown
-from .llm import llm_versions, LLMFatalError
+from .llm import llm_versions, LLMFatalError, same_vendor_pairing
 from .types import VerificationResult, LayerResult
 from .verifier import verify_layers, fuse_layers
 
@@ -80,6 +80,8 @@ def run_pipeline(question_tr: str, options: dict[str, str] | None = None, level:
             return pr
         ir = ex.ir
         extra_flags.append("ir_extracted")
+        if same_vendor_pairing():
+            extra_flags.append("roundtrip_same_vendor")
         n_rounds = len(ex.rounds)
         if n_rounds == 2:
             extra_flags.append("ir_repaired_once")
@@ -180,7 +182,9 @@ def run_pipeline(question_tr: str, options: dict[str, str] | None = None, level:
         pr.critic = {"cost_usd": rec["cost_usd"], "calls": rec["calls"],
                      "report": (rec.get("critic") or {}).get("report"),
                      "meta": (rec.get("meta") or {}).get("verdict"),
-                     "errors": (rec.get("critic") or {}).get("errors")}
+                     # the meta-verifier's own failures too: a critic report it could not check is a gap
+                     "errors": list((rec.get("critic") or {}).get("errors") or [])
+                               + list((rec.get("meta") or {}).get("errors") or [])}
         pr.cost_usd += rec["cost_usd"]
         pr.calls += rec["calls"]
         layers.append(lr)

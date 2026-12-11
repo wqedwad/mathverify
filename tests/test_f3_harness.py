@@ -63,14 +63,16 @@ def _args(tmp_path, **kw):
 
 
 @pytest.fixture
-def anthropic_only(monkeypatch):
+def paid_env(monkeypatch):
+    """Both judge families reachable and named (a run needs each: `preflight.check_reachable`)."""
     import mathverify.llm as llm
-    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic"])
+    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic", "meta"])
     monkeypatch.setenv("MATHVERIFY_ANTHROPIC_MODEL", "claude-opus-5-5")
+    monkeypatch.setenv("MATHVERIFY_META_MODEL", "muse-spark-1.3")
     monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", "/tmp/f3-cache-test")
 
 
-def test_preflight_passes_a_well_formed_paid_run(tmp_path, anthropic_only):
+def test_preflight_passes_a_well_formed_paid_run(tmp_path, paid_env):
     assert run_f3._preflight(_args(tmp_path), paid=True) == []
     assert run_f3._preflight(_args(tmp_path, max_cost=None), paid=False) == []
 
@@ -83,7 +85,7 @@ def test_preflight_passes_a_well_formed_paid_run(tmp_path, anthropic_only):
     (dict(env=("MATHVERIFY_ANTHROPIC_MODEL", "claude-haiku-5-5")), "Haiku"),
     (dict(env=("MATHVERIFY_LLM_CACHE_DIR", "")), "MATHVERIFY_LLM_CACHE_DIR"),
 ])
-def test_preflight_refuses(tmp_path, anthropic_only, monkeypatch, change, needle):
+def test_preflight_refuses(tmp_path, paid_env, monkeypatch, change, needle):
     env = change.pop("env", None)
     if env:
         monkeypatch.setenv(*env)
@@ -91,7 +93,7 @@ def test_preflight_refuses(tmp_path, anthropic_only, monkeypatch, change, needle
     assert any(needle in p for p in problems), problems
 
 
-def test_preflight_refuses_to_overwrite_a_tag(tmp_path, anthropic_only):
+def test_preflight_refuses_to_overwrite_a_tag(tmp_path, paid_env):
     (tmp_path / "t_results.json").write_text("{}")
     assert any("--tag" in p for p in run_f3._preflight(_args(tmp_path), paid=True))
     assert run_f3._preflight(_args(tmp_path, overwrite=True), paid=True) == []
@@ -190,7 +192,7 @@ def test_preflight_names_the_anthropic_model_even_without_a_key(tmp_path, monkey
     assert any("MATHVERIFY_ANTHROPIC_MODEL is not set" in p for p in problems), problems
 
 
-def test_measurement_models_hold_no_haiku_and_refuse_an_unlisted_priced_model(tmp_path, anthropic_only, monkeypatch):
+def test_measurement_models_hold_no_haiku_and_refuse_an_unlisted_priced_model(tmp_path, paid_env, monkeypatch):
     from mathverify.llm.base import MEASUREMENT_MODELS, PRICING
     assert not any("haiku" in m for m in MEASUREMENT_MODELS)
     assert MEASUREMENT_MODELS <= set(PRICING)
@@ -198,7 +200,7 @@ def test_measurement_models_hold_no_haiku_and_refuse_an_unlisted_priced_model(tm
     assert any("MEASUREMENT_MODELS" in p for p in run_f3._preflight(_args(tmp_path), paid=True))
 
 
-def test_preflight_refuses_the_shared_cache_and_a_used_one(tmp_path, anthropic_only, monkeypatch):
+def test_preflight_refuses_the_shared_cache_and_a_used_one(tmp_path, paid_env, monkeypatch):
     monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", str(ROOT / "llm_cache"))
     assert any("shared llm_cache" in p for p in run_f3._preflight(_args(tmp_path), paid=True))
     used = tmp_path / "cache"
@@ -243,7 +245,8 @@ def test_a_stopped_run_writes_every_paid_record_and_marks_the_report(tmp_path, m
     monkeypatch.setenv("MATHVERIFY_ANTHROPIC_MODEL", "claude-opus-5-5")
     monkeypatch.setenv("MATHVERIFY_LLM_CACHE_DIR", str(tmp_path / "cache"))
     import mathverify.llm as llm
-    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic"])
+    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic", "meta"])
+    monkeypatch.setenv("MATHVERIFY_META_MODEL", "muse-spark-1.3")
 
     def fake(it, args):
         led.add(_resp(cost=0.6), "claude-opus-5-5")
@@ -261,3 +264,40 @@ def test_a_stopped_run_writes_every_paid_record_and_marks_the_report(tmp_path, m
     md = (tmp_path / "t_report.md").read_text()
     assert "KISMİ SONUÇ" in md and "atlandı" in md
     assert s["served_mismatches"] == 0 and s["question_level"]["excluded_not_measured"] == 0
+
+
+def test_a_roundtrip_judge_api_failure_leaves_the_denominator_end_to_end():
+    """Measurement round 3, K1: a judge that failed on the API used to surface as 'roundtrip_failed', i.e. as a
+    verifier UNKNOWN inside the denominator. Through the real pipeline it must now be a non-measurement."""
+    from conftest_llm import pin, unpin, ir_reply, judge_reply
+    from mathverify.llm import LLMError
+    from mathverify.pipeline import run_pipeline
+    ir = {"task": {"kind": "evaluate", "params": {"expr": "a"}},
+          "vars": [{"name": "a", "domain": "positive_integer", "constraints": []},
+                   {"name": "b", "domain": "positive_integer", "constraints": []}],
+          "givens": ["a + b = 30", "2*a + 4*b = 88"], "functions": [], "unknown_of_interest": "a",
+          "answer_shape": "scalar", "options": {"A": "12", "B": "14", "C": "16", "D": "18", "E": "20"},
+          "units": None, "sanity": ["ans > 0"], "domain_of_discourse": None, "topic": "problemler", "level": "TYT"}
+    pin({"ir_extract": ir_reply(ir), "roundtrip_judge": judge_reply(10)},
+        {"roundtrip_judge": LLMError("meta API error 503: overloaded")})
+    try:
+        pr = run_pipeline("Tavuk ve koyunların baş sayısı 30, ayak sayısı 88. Kaç tavuk vardır?", ir["options"],
+                          "TYT", solution_text="16", use_l4=False, use_l5=False, use_l6=False)
+    finally:
+        unpin()
+    rec = {"verdict": pr.result.verdict, "flags": pr.result.flags,
+           "ir_reason": (pr.extraction or {}).get("reason")}
+    assert rec["verdict"] == "UNKNOWN"
+    assert run_f3._not_measured(rec)
+
+
+def test_a_paid_run_without_the_second_judge_family_does_not_start(tmp_path, paid_env, monkeypatch):
+    """Without a Meta key every round-trip fails on the Meta judge; such a failure is not a measurement, so the whole
+    run would spend money and measure nothing. The preflight refuses it (found while preparing stage 0, 11 Dec)."""
+    import mathverify.llm as llm
+    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic"])
+    problems = run_f3._preflight(_args(tmp_path), paid=True)
+    assert any("META_MODEL_API_KEY" in p for p in problems), problems
+    monkeypatch.delenv("MATHVERIFY_META_MODEL")
+    monkeypatch.setattr(llm, "available_families", lambda: ["anthropic", "meta"])
+    assert any("MATHVERIFY_META_MODEL is not set" in p for p in run_f3._preflight(_args(tmp_path), paid=True))

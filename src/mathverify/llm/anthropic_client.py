@@ -44,8 +44,12 @@ class AnthropicClient:
     family = "anthropic"
 
     def __init__(self, model: str | None = None, cache: LLMCache | None = None, timeout: float = 1200.0,
-                 max_retries: int = 4):
+                 max_retries: int = 4, family: str = "anthropic"):
         import anthropic
+        # The family slot this client serves ("anthropic", or "anthropic_b" for a second Anthropic model under the
+        # anthropic_only profile). The provider, the credentials and the cache key's provider stay "anthropic";
+        # the cache key still differs between the slots because their models must differ (preflight).
+        self.family = family
         self.model = model or os.environ.get("MATHVERIFY_ANTHROPIC_MODEL", "claude-opus-5")
         self.cache = cache or default_cache()
         self._anthropic = anthropic

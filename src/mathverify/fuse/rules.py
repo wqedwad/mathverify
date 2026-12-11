@@ -177,6 +177,9 @@ _NOTE_FLAGS = {"answer_from_option_letter", "answer_level_only", "steps_not_chec
                "ir_repaired_once", "ir_repaired_twice", "roundtrip_borderline", "restructure_deterministic_only",
                "l4_agree", "l4_confirms_refutation", "l5_method_ok", "lean_proved", "critic_clean",
                "critic_overruled_by_certificate", "calibrated_below_threshold", "layer_contradiction", "step_refuted"}
+# the round-trip judges came from one vendor (profile anthropic_only, DECISIONS §96): a weaker audit than the
+# cross-family rule, said on every result it touched; it notes, it does not abstain (the 9/9 threshold is unchanged)
+_NOTE_FLAGS |= {"roundtrip_same_vendor"}
 # R - A U B written without brackets, read both ways (verifier._verify_set_difference_readings; son-kalkulus second
 # round, YO-K4): the readings disagree, a meaning abstention; they agree, a note
 _MEANING_FLAGS |= {"set_difference_ambiguous"}
