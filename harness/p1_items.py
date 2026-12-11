@@ -1,17 +1,22 @@
 """Items of the real-question measurement (P1, DECISIONS §102): schema, loading, validation, and the evalset adapter.
 
-    python -m harness.p1_items FOLDER            # validate a private items folder before any measurement
+    python -m harness.p1_items FOLDER --keys KEYFILE     # validate a private items folder and its key file (no API)
 
 One JSON file per item, named `<id>.json`, in a folder OUTSIDE this repository (the repository is public and
 the questions and keys are ÖSYM's; docs/GERCEK_SORU_OLCUMU.md):
 
     {"id": "2025-ayt-07", "exam": "AYT", "year": 2025, "section": "Matematik", "number": 7,
      "question_tr": "...", "options": {"A": "...", "B": "...", "C": "...", "D": "...", "E": "..."},
-     "answer_key": "C", "figure": false, "figure_description": ""}
+     "figure": false, "figure_description": ""}
 
-The key is named `answer_key` on purpose: it is in `ir.FORBIDDEN_KEYS`, so an item handed to the verifier as an IR
-by mistake raises `LeakageError` instead of leaking. `split_item` is the one place that separates what the pipeline
-may see (question text, options, level) from what stays in the harness (key, figure, exam metadata).
+The answer keys are NOT in the question files: they live in one key file of their own, also outside the repository,
+`{"2025-ayt-07": "C", ...}` (review panel of e132f67, C5). A question file that carries `answer_key` is refused. Only
+the harness merges the two (`attach_keys`), after validation; the merged field is named `answer_key` on purpose: it is
+in `ir.FORBIDDEN_KEYS`, so an item handed to the verifier as an IR by mistake raises `LeakageError` instead of leaking.
+`split_item` is the one place that separates what the pipeline may see (question text, options, level) from what
+stays in the harness (key, figure, exam metadata). With the key in a file of its own, a transcription slip can no
+longer put it into a text field next to the question; the validator still scans every text the pipeline sees for
+key-like writing (`key_like_problems`).
 
 The validator only reads the folder; it never prints question text or option text (its messages name ids and
 fields), so its output may be pasted into a public issue.
@@ -32,17 +37,35 @@ ROOT = Path(__file__).resolve().parents[1]
 
 LETTERS = ("A", "B", "C", "D", "E")
 EXAMS = {"TYT": "Temel Matematik", "AYT": "Matematik"}
-REQUIRED = ("id", "exam", "year", "section", "number", "question_tr", "options", "answer_key", "figure")
+REQUIRED = ("id", "exam", "year", "section", "number", "question_tr", "options", "figure")
 OPTIONAL = ("figure_description", "notes")
 # Fields of the synthetic evaluation set that a real item must not carry: no hand IR, no solution, no gold value.
 FORBIDDEN = ("problem_ir", "solution", "solution_text", "gold_answer", "solution_is_correct", "cell",
              "first_bad_step", "mutation", "derived_from")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-# A key written into the question text or an option ("Cevap: C", "doğru seçenek D", a check mark). The pipeline sees
-# both, so a key there would leak into the extraction.
-_KEY_IN_TEXT = re.compile(r"(?:cevap|yan[ıi]t|do[ğg]ru\s+(?:se[çc]enek|ş[ıi]k|cevap))\s*[:=]?\s*\(?\s*[A-E]\s*\)?(?![\w])",
-                          re.IGNORECASE)
-_MARK_IN_OPTION = re.compile(r"[✓✔✅☑]|\(\s*do[ğg]ru\s*\)|\bdo[ğg]ru\s+cevap\b", re.IGNORECASE)
+# Key-like writing in a text the pipeline sees (the question, an option, the figure description). Each pattern is one
+# way a key was seen to slip through a narrower check (review panel of e132f67, C5: "Cevap: 16", "CEVAP ANAHTARI: C",
+# "(C)", "16 *", "16 (cevap)"). Word patterns read the folded text (`fold`: NFKC, Turkish İ/I, lower case); letter
+# patterns read the text as written and take only a capital A-E, because a lower-case a-e is a variable in a question
+# ("yanıtı a + b").
+_KEY_WORD = r"(?:cevap|yan[ıi]t)"
+_TEXT_FOLDED = [
+    re.compile(_KEY_WORD + r"\w*(?:\s+\w+)?\s*[:=]"),                      # "cevap: 16", "cevap anahtarı: C"
+    re.compile(r"do[ğg]ru\s+(?:cevap|yan[ıi]t|se[çc]enek|ş[ıi]k)"),          # "doğru cevap", "doğru şık"
+]
+_TEXT_CASED = [
+    re.compile(r"(?i:cevap|yan[ıiIİ]t)\w*\s*[:=]?\s*\(?\s*[A-E]\s*\)?(?![\w])"),  # "CEVAP C", "yanıt (D)"
+    re.compile(r"(?:^|\s)\(\s*[A-E]\s*\)\s*[.!]?\s*$"),                   # "... kaçtır? (C)"
+]
+_OPTION_FOLDED = _TEXT_FOLDED + [
+    re.compile(r"[✓✔✅☑★←⇐]|<-+\s*$"),                                     # a mark or an arrow
+    re.compile(r"\(\s*(?:do[ğg]ru|" + _KEY_WORD + r"\w*)\s*\)"),           # "(doğru)", "(cevap)"
+    re.compile(r"(?<![\w])" + _KEY_WORD + r"\w*"),                           # the word itself in an option
+    re.compile(r"^\s*\*|\*\s*$"),                                           # "16 *", "* 16": a star as a mark
+]
+_OPTION_CASED = _TEXT_CASED + [
+    re.compile(r"^\s*\(?\s*[A-E]\s*\)"),                                    # "C) 16", "(C) 16"
+]
 _SIMILAR = 0.92
 
 
@@ -50,6 +73,56 @@ def norm_text(text: Any) -> str:
     """Lower-case, NFKC, whitespace collapsed: the key for duplicate detection (Turkish İ/ı folded to i)."""
     t = unicodedata.normalize("NFKC", str(text or "")).replace("İ", "i").replace("I", "ı").lower()
     return re.sub(r"\s+", " ", t).strip()
+
+
+def fold(text: Any) -> str:
+    """NFKC, Turkish İ/I folded, lower case: the form the key-like patterns read."""
+    return unicodedata.normalize("NFKC", str(text or "")).replace("İ", "i").replace("I", "ı").lower()
+
+
+def _hits(text: str, folded, cased) -> bool:
+    return any(p.search(fold(text)) for p in folded) or \
+        any(p.search(unicodedata.normalize("NFKC", text)) for p in cased)
+
+
+def key_like_problems(item: dict[str, Any]) -> list[str]:
+    """Fields of an item whose text looks like it states the answer. Names the field, never the text."""
+    out = []
+    for field in ("question_tr", "figure_description"):
+        t = item.get(field)
+        if isinstance(t, str) and _hits(t, _TEXT_FOLDED, _TEXT_CASED):
+            out.append(f"{field} seems to state the answer (a key-like label, letter or mark); the key goes only in "
+                       "the key file")
+    opts = item.get("options")
+    if isinstance(opts, dict):
+        marked = [k for k in LETTERS if isinstance(opts.get(k), str) and _hits(opts[k], _OPTION_FOLDED, _OPTION_CASED)]
+        if marked:
+            out.append(f"option(s) {marked} carry a mark or a key-like word ('✓', '(doğru)', '(cevap)', '*', a letter "
+                       "prefix): the key goes only in the key file")
+    return out
+
+
+def load_keys(path: Path) -> tuple[dict[str, str], list[str]]:
+    """The key file: one JSON object, item id -> key letter. (keys, errors); never prints a letter."""
+    errors: list[str] = []
+    p = Path(path)
+    if inside_repo(p):
+        errors.append(f"the key file is inside the repository ({ROOT.name}/): keep it in the private folder")
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        return {}, errors + [f"key file not readable as JSON: {type(e).__name__}"]
+    if not isinstance(d, dict):
+        return {}, errors + ["the key file must be one JSON object: id -> letter"]
+    bad = sorted(k for k, v in d.items() if v not in LETTERS)
+    if bad:
+        errors.append(f"key file: the key of {bad[:10]}{' …' if len(bad) > 10 else ''} must be one of A, B, C, D, E")
+    return {str(k): v for k, v in d.items() if v in LETTERS}, errors
+
+
+def attach_keys(items: list[dict[str, Any]], keys: dict[str, str]) -> list[dict[str, Any]]:
+    """The harness's merge of a validated folder and its key file (copies; the files are not touched)."""
+    return [dict(it, answer_key=keys.get(it.get("id"))) for it in items]
 
 
 def level_of(item: dict[str, Any]) -> str:
@@ -105,10 +178,12 @@ def inside_repo(folder: Path) -> bool:
         return False
 
 
-def validate(items: list[dict[str, Any]], folder: Path | None = None) -> tuple[list[str], list[str]]:
+def validate(items: list[dict[str, Any]], folder: Path | None = None, keys: dict[str, str] | None = None,
+             key_errors: list[str] | None = None) -> tuple[list[str], list[str]]:
     """(errors, warnings). An error stops a measurement (`run_p1` refuses the folder); a warning is printed. Messages
-    name files, ids and fields, never question or option text."""
-    errors: list[str] = []
+    name files, ids and fields, never question or option text or a key letter. `keys` (from `load_keys`, with its
+    `key_errors`) is checked against the folder: every item has a key; a key without an item is a warning."""
+    errors: list[str] = list(key_errors or [])
     warnings: list[str] = []
     if folder is not None and inside_repo(folder):
         errors.append(f"the items folder is inside the repository ({ROOT.name}/): the repository is public; keep "
@@ -171,12 +246,6 @@ def validate(items: list[dict[str, Any]], folder: Path | None = None) -> tuple[l
         q = it.get("question_tr")
         if "question_tr" in it and not (isinstance(q, str) and q.strip()):
             errors.append(f"{tag}: question_tr must be non-empty text")
-        elif isinstance(q, str):
-            if _KEY_IN_TEXT.search(q):
-                errors.append(f"{tag}: question_tr seems to state the answer ('cevap: X' or similar); the key goes "
-                              "only in answer_key")
-            if desc and _KEY_IN_TEXT.search(str(desc)):
-                errors.append(f"{tag}: figure_description seems to state the answer")
         opts = it.get("options")
         if "options" in it:
             if not isinstance(opts, dict) or sorted(opts) != list(LETTERS):
@@ -189,10 +258,6 @@ def validate(items: list[dict[str, Any]], folder: Path | None = None) -> tuple[l
                 dup = [v for v, n in vals.items() if n > 1]
                 if dup:
                     errors.append(f"{tag}: two options have the same text (the key would be ambiguous)")
-                marked = [k for k in LETTERS if k not in bad and _MARK_IN_OPTION.search(opts[k])]
-                if marked:
-                    errors.append(f"{tag}: option(s) {marked} carry a mark ('✓', '(doğru)'): the key goes only in "
-                                  "answer_key")
                 if isinstance(q, str) and q.strip():
                     key = norm_text(q) + " || " + " | ".join(norm_text(opts[k]) for k in LETTERS if k not in bad)
                     if key in seen_q:
@@ -200,12 +265,18 @@ def validate(items: list[dict[str, Any]], folder: Path | None = None) -> tuple[l
                     else:
                         seen_q[key] = str(iid)
                     texts.append((str(iid), norm_text(q)))
-        ak = it.get("answer_key")
-        if "answer_key" in it and ak not in LETTERS:
-            errors.append(f"{tag}: answer_key must be one of A, B, C, D, E")
+        if "answer_key" in it:
+            errors.append(f"{tag}: the question file carries `answer_key`: keys go only in the key file (--keys)")
+        errors += [f"{tag}: {p}" for p in key_like_problems(it)]
+        if keys is not None and isinstance(iid, str) and iid not in keys:
+            errors.append(f"{tag}: no key for this id in the key file")
     for iid, n in ids.items():
         if n > 1:
             errors.append(f"id {iid} is used by {n} files")
+    if keys is not None:
+        extra_keys = sorted(set(keys) - set(ids))
+        if extra_keys:
+            warnings.append(f"the key file has {len(extra_keys)} id(s) with no question file: {extra_keys[:10]}")
     for (exam, year, num), n in slots.items():
         if n > 1:
             errors.append(f"{exam} {year} question {num} appears {n} times")
@@ -228,12 +299,12 @@ def validate(items: list[dict[str, Any]], folder: Path | None = None) -> tuple[l
     return errors, warnings
 
 
-def census(items: list[dict[str, Any]]) -> dict[str, Any]:
+def census(items: list[dict[str, Any]], keys: dict[str, str] | None = None) -> dict[str, Any]:
     ok = [it for it in items if "_error" not in it]
     return {"items": len(ok),
             "by_exam_year": dict(sorted(Counter(f"{it.get('exam')} {it.get('year')}" for it in ok).items())),
             "figure": sum(1 for it in ok if it.get("figure") is True),
-            "key_letters": dict(sorted(Counter(str(it.get("answer_key")) for it in ok).items()))}
+            "key_letters": dict(sorted(Counter(str((keys or {}).get(it.get("id"))) for it in ok).items()))}
 
 
 # ------------------------------------------------------------------------------------------- the evalset adapter
@@ -265,27 +336,39 @@ def from_evalset(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def folder_fingerprint(items: list[dict[str, Any]]) -> str:
+    """SHA-256 over the folder's items (ids and contents, file names and load errors aside), id order: a calibration
+    names the folder it was made on, and a run on another folder or an edited one does not take it (C3)."""
+    import hashlib
+    rows = sorted(({k: v for k, v in it.items() if not k.startswith("_")} for it in items),
+                  key=lambda d: str(d.get("id")))
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def is_evalset_folder(raw: list[dict[str, Any]]) -> bool:
     return bool(raw) and all("problem_ir" in it for it in raw if "_error" not in it)
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Validate a P1 real-question items folder (prints no question text).")
+    ap = argparse.ArgumentParser(description="Validate a P1 real-question items folder and its key file (prints no "
+                                             "question text and no key letter of an item).")
     ap.add_argument("folder")
+    ap.add_argument("--keys", required=True, help="key file: one JSON object, item id -> letter (outside the repo)")
     args = ap.parse_args(argv)
     folder = Path(args.folder)
     if not folder.is_dir():
         print(f"!! not a folder: {folder}")
         return 2
     items = load_folder(folder)
-    errors, warnings = validate(items, folder)
+    keys, key_errors = load_keys(Path(args.keys))
+    errors, warnings = validate(items, folder, keys, key_errors)
     for w in warnings:
         print("uyarı: " + w)
     for e in errors:
         print("HATA: " + e)
-    c = census(items)
+    c = census(items, keys)
     print(f"öğe {c['items']} · sınav/yıl {c['by_exam_year']} · şekilli {c['figure']} · anahtar harfleri "
-          f"{c['key_letters']}")
+          f"{c['key_letters']} · parmak izi {folder_fingerprint(items)[:12]}")
     print("SONUÇ: " + ("GEÇTİ" if not errors else f"{len(errors)} hata, ölçüm başlamaz"))
     return 0 if not errors else 1
 

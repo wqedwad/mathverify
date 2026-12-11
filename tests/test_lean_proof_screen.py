@@ -34,6 +34,51 @@ REFUSED = [
     ("  exact Meta.mkFreshExprMVar", "Meta."),
     ("  attribute [simp] foo", "attribute"),
     ("  elab \"x\" : tactic => pure ()", "elab"),
+    # review M5 (DECISIONS §103): ways around the first screen
+    ("  exact sorryAx _ false", "sorryAx"),
+    ("  exact (sorryAx _ : _)", "sorryAx"),
+    ("  exact h.sorry", "sorry"),                                   # a dotted name does not hide these
+    ("  exact Lean.ofReduceBool", "ofReduceBool"),
+    ("  decide (native := true)", "native :="),
+    ("  decide (config := { native := true })", "native :="),
+    ("  decide (config := {native:=true})", "native:="),
+    ("  exact by_elab do return .const ``True.intro []", "by_elab"),
+    ("  stop\n  simp", "stop"),
+    ("  plausible", "plausible"),
+    ("  slim_check", "slim_check"),
+    ("open\n  Lean in simp", "open Lean in"),
+    ("  open Std in simp", "open Std in"),
+    ("  open Qq in simp", "open Qq in"),
+    ("  open Mathlib.Tactic in simp", "open Mathlib.Tactic in"),
+    ("  open Real\n  simp", "open Real"),                           # no `in`: open for the rest of the file
+    ("  open Real hiding sqrt in simp", "open Real hiding"),
+    ("  open Nat (succ) in simp", "open Nat (succ)"),
+    ("  norm_num\n  universe u", "universe"),
+    ("  norm_num\n  @[simp] theorem_x : True := trivial", "@["),
+    ("  norm_num\n  variable (h : False)", "variable"),
+    ("  norm_num\n  local notation3 \"x\" => 1", "notation3"),
+    ("  norm_num\n  end Foo", "end"),
+    ("  unseal Nat.fib in\n  decide", "unseal"),
+    ("  norm_num\n  alias foo := bar", "alias"),
+    ("  norm_num\n  export Nat (succ)", "export"),
+    ("  norm_num\n  noncomputable irreducible_def x : Nat := 1", "noncomputable"),
+    ("  norm_num\n  proof_wanted foo : False", "proof_wanted"),
+    ("  norm_num\n  add_decl_doc foo", "add_decl_doc"),
+    ("  norm_num; include h", "include"),
+    ("  norm_num\n  compile_inductive% Foo", "compile_inductive"),
+    ("  norm_num\n  assert_not_exists Foo", "assert_not_exists"),
+    ("  norm_num\n  sudo set_option trace.x true", "sudo"),
+    ("  norm_num\n  #align foo bar", "#align"),
+    ("  norm_num\n  #adaptation_note /-- x -/", "#adaptation_note"),
+    ("  exact foo\n  where foo : False := by simp", "where"),
+    ("  norm_num\n  termination_by x => x", "termination_by"),
+    ("  norm_num\n  decreasing_by simp_wf", "decreasing_by"),
+    ("  exact s\u200borry", "U+200B"),                              # a zero-width space splits the word
+    ("  exact L\u200cean.ofReduceBool", "U+200C"),
+    ("\tnorm_num\nlinarith", "U+0009"),
+    ("  norm_num\r  linarith", "U+000D"),                          # a lone CR: a line break to the screen only
+    ("    norm_num\n  linarith", "less indented"),                 # the second line would end the block
+    ("  norm_num\n variable (h : False)", "variable"),
 ]
 
 ACCEPTED = [
@@ -44,14 +89,59 @@ ACCEPTED = [
     "  set_option maxHeartbeats 400000 in\n  nlinarith [sq_nonneg (x - 1)]",
     "  constructor <;> intro h\n  · linarith\n  · nlinarith",
     "  exact inferInstance",
+    # keywords as components of dotted names are lemma names, not keywords (review M5)
+    "  simp [Nat.def]",
+    "  norm_num [h.partial]",
+    "  apply Function.Injective.section",
+    "  simp [h.macro]",
+    "  exact h.instance",
+    "  exact partialSum_eq",
+    "  simp [sectionLemma]",
+    "  classical\n  simp",
+    "  exact h.elim",
+    "  open Real in\n  simp [sqrt_eq_iff]",
+    "  open Real Nat in norm_num",
+    "  open scoped BigOperators in\n  simp",
+    "  open\n    Finset in simp [card_range]",
+    "  open Classical in\n  simp",
+    "  decide +kernel",
+    "  nlinarith [sq_nonneg (x - 1), sq_nonneg (x + 1)]\n",
+    "  constructor\n  · intro h\n    linarith\n  · intro h\n    nlinarith",
 ]
 
 
-@pytest.mark.parametrize("proof,needle", REFUSED, ids=[r[1] for r in REFUSED])
+@pytest.mark.parametrize("proof,needle", REFUSED, ids=[f"{i}-{r[1]}" for i, r in enumerate(REFUSED)])
 def test_screen_refuses(proof, needle):
     screened, why = P.screen_model_proof(proof)
     assert screened is None and why
     assert needle.strip("#«") in why or needle in why or why.startswith("set_option")
+
+
+@pytest.mark.parametrize("word", P._ALWAYS_WORDS + P._FORBIDDEN_WORDS)
+def test_every_banned_word_is_refused_as_a_word(word):
+    # the invariant behind the lists: each word is refused standing alone, and none is refused inside a longer
+    # identifier; a keyword is not refused as a component of a dotted name, an evaluator word is
+    assert P.screen_model_proof(f"  exact {word} h")[0] is None
+    assert P.screen_model_proof(f"  exact {word}_lemma h")[0] is not None
+    assert P.screen_model_proof(f"  exact my{word} h")[0] is not None
+    dotted = P.screen_model_proof(f"  exact Foo.{word} h")[0]
+    assert (dotted is None) == (word in P._ALWAYS_WORDS)
+
+
+@pytest.mark.parametrize("word", P._COMMAND_WORDS)
+@pytest.mark.parametrize("lead", ["  norm_num\n  ", "  norm_num\n    ", "  norm_num; ", "  · ",
+                                  "  set_option maxHeartbeats 1 in\n  "])
+def test_every_command_word_is_refused_at_a_statement_start(word, lead):
+    assert P.screen_model_proof(f"{lead}{word} foo")[0] is None
+    assert P.screen_model_proof(f"  exact Foo.{word}")[0] is not None
+
+
+@pytest.mark.parametrize("ns", sorted(P._OPEN_OK))
+def test_open_takes_only_the_listed_namespaces(ns):
+    for form in (f"  open {ns} in simp", f"  open {ns}\n    in simp", f"  open scoped {ns} in simp"):
+        assert P.screen_model_proof(form)[0] is not None, form
+    assert P.screen_model_proof(f"  open {ns} Lean in simp")[0] is None
+    assert P.screen_model_proof(f"  open {ns}\n  simp")[0] is None
 
 
 @pytest.mark.parametrize("proof", ACCEPTED)

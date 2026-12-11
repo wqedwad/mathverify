@@ -272,7 +272,9 @@ def run_item(it: dict[str, Any], args) -> dict[str, Any]:
     rec.update(model=r.get("model"), cost_usd=r.get("cost_usd", 0.0), calls=r.get("calls", 0),
                stop_reason=r.get("stop_reason"), errors=r.get("errors") or [], solution=sol,
                verdict=r.get("verdict"), flags=r.get("flags") or [], first_bad_step=r.get("first_bad_step"),
-               downgraded_steps=r.get("downgraded_steps") or [], trace=r.get("trace"))
+               downgraded_steps=r.get("downgraded_steps") or [], trace=r.get("trace"),
+               argument=r.get("argument"), argument_gaps=r.get("argument_gaps") or [],
+               solution_verdict=r.get("solution_verdict"))
     if sol is not None:
         rec["n_steps"] = len(sol.get("steps") or [])
         # the key is read only now, after the verdict exists (D2)

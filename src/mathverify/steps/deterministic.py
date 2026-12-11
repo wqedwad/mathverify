@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 import time
 from contextvars import ContextVar
+from enum import Enum
 from typing import Any
 
 import sympy as sp
@@ -1689,9 +1690,50 @@ def _set_counterexample(claim, premises: list, v, ctx: Ctx) -> tuple[dict | None
             continue
         if _runs_backwards_at(spans, point):
             continue                         # the claim's value there is a convention (part 11)
-        if all(_decide(p, point, ctx) is True for p in premises) and _decide(claim, point, ctx) is False:
+        if all(_decide(p, point, ctx) is True for p in premises) and _decide(claim, point, ctx) is False \
+                and _real_instance(premises, point, ctx):
             return point, False, False
     return None, False, False
+
+
+def _real_instance(premises: list, point: dict, ctx: Ctx) -> bool:
+    """Whether `point` is an instance of the premises as statements about REAL values (review M1, DECISIONS §103):
+    every side of every premise relation is real there. A premise holds at a point only as the real statement the
+    problem makes: `x*log(x) = log(x)/(1/x)` "holds" at x = -1 as the complex equality -i*pi = -i*pi, and the right
+    reminder `x > 0` was refuted there. Only for variables of a real domain (a complex one takes complex values); a
+    side whose reality is not decided is no instance (no refutation rests on it)."""
+    try:
+        if any(not (ctx.domain_for(v) if v.name in ctx.ns else S.Reals).is_subset(S.Reals) for v in point):
+            return True
+    except Exception:  # noqa: BLE001 - the domain not read: the real reading, the stricter one
+        pass
+
+    def sides(p):
+        if isinstance(p, (And, Or)):
+            for a in p.args:
+                yield from sides(a)
+        elif isinstance(p, sp.core.relational.Relational):
+            yield p.lhs
+            yield p.rhs
+
+    for p in premises:
+        for e in sides(p):
+            try:
+                v = e.subs(point, simultaneous=True)
+            except Exception:  # noqa: BLE001
+                return False
+            if not isinstance(v, sp.Expr) or v.free_symbols:
+                continue                                  # not a number here: the premise's own check decides
+            r = v.is_extended_real
+            if r is None:
+                try:
+                    n = v.evalf(30)
+                    r = bool(n.is_real) if n.is_number else None
+                except Exception:  # noqa: BLE001
+                    r = None
+            if r is not True:
+                return False
+    return True
 
 
 def _emptiness(s) -> bool | None:
@@ -2036,8 +2078,24 @@ ASIDE_KINDS = ("note", "assert", "conclude")
 # prose (PROSE: no claim), or unread (UNREAD, ASIDE_UNREAD). STATES_ANSWER: a claim the checkers could not decide that
 # states the claimed answer itself (a `conclude`, or an equation that defines the task's object, the tangent
 # `y - 1 = 2*(x - 1)`); it counts as verified only when the answer is certified, which the verifier decides later.
-ACCOUNTS = ("V", "DEF", "ASSUME", "PROSE", "V_ASIDE", "ASIDE_REFUTED", "ASIDE_UNREAD", "UNREAD", "REFUTED",
-            "STATES_ANSWER", "RESTRICT")
+class Account(str, Enum):
+    """The closed set of step accounts (review A3, DECISIONS §103): `step_account` returns one of these and
+    `verifier.argument_status` maps every member explicitly, so a new or misspelt account is a reading gap there,
+    never a silent pass."""
+    V = "V"
+    DEF = "DEF"
+    ASSUME = "ASSUME"
+    PROSE = "PROSE"
+    V_ASIDE = "V_ASIDE"
+    ASIDE_REFUTED = "ASIDE_REFUTED"
+    ASIDE_UNREAD = "ASIDE_UNREAD"
+    UNREAD = "UNREAD"
+    REFUTED = "REFUTED"
+    STATES_ANSWER = "STATES_ANSWER"
+    RESTRICT = "RESTRICT"
+
+
+ACCOUNTS = tuple(a.value for a in Account)
 # DECISIONS §101.9. RESTRICT: a domain reminder (`assert x > 0`) that is no consequence of what the IR declares about its
 # variable, but excludes only points the task never reads: where the task's own operand (the limit's expression, the
 # integrand, f) has no value, or, for a limit, points away from the limit point. It claims nothing about the problem
@@ -2052,47 +2110,51 @@ _DEFINITIONAL = "definitional_claim_introduces_unconstrained_symbols"
 _ANSWER_SHAPES = {"value": "scalar", "expression": "expression", "count": "count", "set": "set", "interval": "set",
                   "equation": "equation"}
 _UNREAD_SYMBOL_REASONS = ("undeclared_symbol", "redefinition_of_a_solver_symbol")
+# one number and one trailing degree mark, in the notations `normalize.parse.unit_marks` reads (review M4)
+_ONE_DEGREE_NUMBER = re.compile(r"\s*[+-]?\d+(?:\.\d+)?\s*(?:°|\bderece\b|\bdeg\b"
+                                r"|(?:\^|\*\*)\s*(?:\{\s*\\circ\s*\}|\\circ)|\\degree)\s*", re.IGNORECASE)
 
 
-def step_account(entry: dict, answer_certified: bool | None) -> str:
+def step_account(entry: dict, answer_certified: bool | None) -> Account:
     """The class of one step entry of `check_steps` (see `ACCOUNTS`), from the entry as it stands: the verifier
     rewrites statuses after the layer ran (an arg convention, `verifier._convention_steps_unknown`), so the class
     is computed from the status, never stored as a verdict. `answer_certified`: whether the claimed answer was
     certified; None while it is not known yet (a claim that states the answer is then STATES_ANSWER)."""
     kind = entry.get("kind")
     if kind == "case":
-        return "ASSUME"
+        return Account.ASSUME
     if kind in ASIDE_KINDS:
         read = entry.get("read")
         if read is None:
-            return "PROSE"
+            return Account.PROSE
         if read == "verified":
-            return "V_ASIDE"
+            return Account.V_ASIDE
         if read == "refuted":
-            return "ASIDE_REFUTED"
+            return Account.ASIDE_REFUTED
         if read == "accepted":
-            return "DEF"
+            return Account.DEF
         if read == RESTRICTION:
-            return "RESTRICT"
+            return Account.RESTRICT
         if read == "states_the_answer":
-            return "STATES_ANSWER" if answer_certified is None else "V_ASIDE" if answer_certified else "ASIDE_UNREAD"
-        return "ASIDE_UNREAD"
+            return (Account.STATES_ANSWER if answer_certified is None
+                    else Account.V_ASIDE if answer_certified else Account.ASIDE_UNREAD)
+        return Account.ASIDE_UNREAD
     status, reason = entry.get("status"), str(entry.get("reason") or "")
     ev = entry.get("evidence")
     ev_reason = str(ev.get("reason") or "") if isinstance(ev, dict) else ""
     if reason == "no_claim":
-        return "PROSE"
+        return Account.PROSE
     if status == "verified":
-        return "V"
+        return Account.V
     if status == "refuted":
         # a claim refuted only at the solver's chosen point is not counted as a refutation (`chosen` in the loop):
         # it is a claim the layer did not decide
-        return "UNREAD" if entry.get("chosen") else "REFUTED"
+        return Account.UNREAD if entry.get("chosen") else Account.REFUTED
     if status == "skipped" and (reason in _ACCEPTED_SKIPS or ev_reason in _ACCEPTED_SKIPS):
-        return "DEF"
+        return Account.DEF
     if entry.get("states_answer"):
-        return "STATES_ANSWER" if answer_certified is None else "V" if answer_certified else "UNREAD"
-    return "UNREAD"
+        return Account.STATES_ANSWER if answer_certified is None else Account.V if answer_certified else Account.UNREAD
+    return Account.UNREAD
 
 
 def unread_is_symbol(entry: dict) -> bool:
@@ -2484,7 +2546,8 @@ def _finite_counterexample(claim, premises: list, syms: list, ctx: Ctx) -> dict 
     for pt in inst[0]:
         if set(pt) < set(syms) or not _in_domains(ctx, pt) or _runs_backwards_at(spans, pt):
             continue
-        if all(_holds_exactly(p, pt, ctx) is True for p in premises) and _decide(claim, pt, ctx) is False:
+        if all(_holds_exactly(p, pt, ctx) is True for p in premises) and _decide(claim, pt, ctx) is False \
+                and _real_instance(premises, pt, ctx):
             return pt
     return None
 
@@ -2751,8 +2814,8 @@ def _check_eq_in(claim, premises: list, ctx: Ctx, restrictions: list, window: li
             continue
         h = _holds(claim, pt)
         if h is False:
-            # confirm robustly: every premise must hold definitively at this point
-            if all(_holds(p, pt) is True for p in premises):
+            # confirm robustly: every premise must hold definitively at this point, as a real statement there
+            if all(_holds(p, pt) is True for p in premises) and _real_instance(premises, pt, ctx):
                 ev["counterexample"] = {str(k): str(v) for k, v in pt.items()}
                 return "refuted", ev
         if h is True:
@@ -3690,7 +3753,7 @@ def _coverage(per_step: list, read_claims: dict, anchor_of, solution) -> dict[st
     budget: they describe, they decide nothing, and one that did not finish is None."""
     accounts = [step_account(e, None) for e in per_step]
     for e, a in zip(per_step, accounts):
-        e["account"] = a
+        e["account"] = a.value
     anchors: list = []
     token = _deadline.set(time.monotonic() + _STEP_BUDGET)
     try:
@@ -3748,6 +3811,7 @@ def check_steps(ir, solution, ctx: Ctx):
         from_map: dict[str, list[str]] = {s.id: list(s.from_ids) for s in solution.steps}
         read_claims: dict[int, Any] = {}          # entry index -> the claim as read, for the anchor test (P2)
         aside_spent = 0.0                         # seconds spent reading asides: their own budget (P2)
+        aside_bindings: dict[str, list] = {}      # name -> [(entry, value text)] an aside bound it to (review M3)
 
         def case_closure(sid: str) -> list:
             """Case assumptions reachable through the `from` links of step `sid`."""
@@ -3993,6 +4057,47 @@ def check_steps(ir, solution, ctx: Ctx):
                 return True
             return not isinstance(v, sp.Basic)
 
+        def aside_binding(text: str) -> tuple[str, str] | None:
+            """Review M3: (name, value text) of an aside `name = value` whose name has no value in the claim namespace
+            (`answer_name`), as a note or a conclusion binds it; None for anything else."""
+            t = str(text or "").strip()
+            if t.count("=") != 1 or any(op in t for op in ("<=", ">=", "!=", "==")):
+                return None
+            lhs, rhs = (x.strip() for x in t.split("="))
+            if not rhs or not re.fullmatch(r"[A-Za-z_]\w*", lhs) or not answer_name(lhs):
+                return None
+            return lhs, rhs
+
+        def same_value(a: str, b: str) -> bool:
+            """Whether two value texts of one name are shown equal (claim namespace, compared as `states_answer`
+            compares, bounded); anything not shown equal is a conflict."""
+            from ..normalize.parse import parse_expr_str
+            if a.replace(" ", "") == b.replace(" ", ""):
+                return True
+            token = _deadline.set(time.monotonic() + _COMPARE_TIMEOUT)
+            try:
+                cns = ctx.claim_ns()
+                x, y = parse_expr_str(a, cns), parse_expr_str(b, cns)
+                return isinstance(x, sp.Basic) and isinstance(y, sp.Basic) and equivalent_to(x, y, "expression")
+            except _OutOfTime:
+                return False
+            except Exception:  # noqa: BLE001 - not read: not shown equal
+                return False
+            finally:
+                _deadline.reset(token)
+
+        def unread_conflicting_bindings() -> None:
+            """Review M3 (DECISIONS §103): a name that asides bind to values not shown equal (`note L = 25`, then
+            `conclude L = 4`), or to a value other than an `eq` step's definition of it, says two things; every such
+            aside is left unread, wherever it stands. Written as `eq` steps the same pair was already unread (the
+            redefinition of a solver symbol), and as a note and a conclusion it reached the answer."""
+            for name, binds in aside_bindings.items():
+                values = [v for _e, v in binds] + ([defs[name]] if name in defs else [])
+                if all(same_value(values[0], v) for v in values[1:]):
+                    continue
+                for e, _v in binds:
+                    e["read"], e["read_reason"] = "undecided", "conflicting_bindings_of_a_name"
+
         def restates_answer(text: str) -> bool:
             """§101.9: whether a `conclude` restates the solver's own claimed answer in another notation, compared as
             `states_answer` compares (claim namespace, the payload never rewritten, only the claimed answer):
@@ -4113,6 +4218,10 @@ def check_steps(ir, solution, ctx: Ctx):
                 target = str((ir.task.params or {}).get("target", ""))
                 if not (ir.task.kind == "synthetic_geometry" and "angle(" in target):
                     return None
+                # review M4: only a single number with one trailing degree mark is that number of degrees; a mark
+                # inside an expression (`7°*10°`, `70*sin(90°)`) converts, and stripped it restated a wrong product
+                if any(has_degree_mark(x) and not _ONE_DEGREE_NUMBER.fullmatch(x) for x in (rhs, payload)):
+                    return None
                 rhs, payload = strip_degree_marks(rhs), strip_degree_marks(payload)
             return rhs, payload
 
@@ -4199,32 +4308,42 @@ def check_steps(ir, solution, ctx: Ctx):
             nonlocal started, aside_spent
             t0 = time.monotonic()
             try:
+                # §101.9, review M1 (DECISIONS §103): a domain reminder on one declared symbol is read against what the
+                # IR declares FIRST. That reading depends on the problem alone, so it is the same wherever the reminder
+                # stands; read after the `eq` reading, a reminder placed after an identity step (`x*log(x) = ...`) was
+                # refuted at a point the identity leaves free (x = 3 for `x != 3`), and placed first it was a
+                # restriction. A reminder it does not place still goes through the `eq` reading, so a false one is
+                # still refuted there.
                 try:
-                    read, why, claim = read_aside_claim(st)
-                except Exception as e:  # noqa: BLE001 - an aside that crashed its reading is unread, the layer stands
-                    read, why, claim = "undecided", f"checker_exception: {type(e).__name__}: {str(e)[:120]}", None
-                if read in ("undecided", "not_a_relation"):
-                    # §101.9: a domain reminder the `eq` reading could not decide, read against what the IR declares
+                    rem = read_reminder(st)
+                except _OutOfTime:
+                    raise
+                except Exception:  # noqa: BLE001 - not read as a reminder: the `eq` reading below
+                    rem = None
+                if rem is not None:
+                    read, why, claim = rem
+                else:
                     try:
-                        rem = read_reminder(st)
-                    except _OutOfTime:
-                        raise
-                    except Exception:  # noqa: BLE001 - not read as a reminder: the `eq` reading stands
-                        rem = None
-                    if rem is not None:
-                        read, why, claim = rem
+                        read, why, claim = read_aside_claim(st)
+                    except Exception as e:  # noqa: BLE001 - an aside that crashed its reading is unread
+                        read, why, claim = "undecided", f"checker_exception: {type(e).__name__}: {str(e)[:120]}", None
                 if read not in ("verified", "refuted", "accepted", RESTRICTION) and st.kind == "conclude" \
                         and (states_answer(st.claim) or restates_answer(st.claim)):
                     read = "states_the_answer"
                 elif read == "accepted" and st.kind == "conclude":
-                    # §101.9: a conclusion that binds a name with no value (`L = 3`, `AC = 13`) was a definition and
-                    # said nothing; it is the answer restated when its value is the claimed answer, and a conclusion
-                    # that contradicts the claimed scalar answer (`L = 25` beside 16) is left unread, never a
-                    # definition that lets the argument pass
-                    if restates_answer(st.claim):
+                    # §101.9, review M2: a conclusion that binds a name (`L = 3`, `turev = x/(x**2 + 1)`) is the answer
+                    # restated, or it is left unread; never a definition that says nothing, for any kind of answer
+                    # (only a number contradicting a value or count answer was caught before, and a wrong expression
+                    # passed as a definition)
+                    if states_answer(st.claim) or restates_answer(st.claim):
                         read = "states_the_answer"
-                    elif contradicts_answer(st.claim):
-                        read, why = "undecided", "conclusion_contradicts_the_answer"
+                    else:
+                        read, why = "undecided", ("conclusion_contradicts_the_answer" if contradicts_answer(st.claim)
+                                                  else "conclusion_is_not_the_answer")
+                if read in ("accepted", "states_the_answer"):
+                    bound = aside_binding(st.claim)
+                    if bound is not None:
+                        aside_bindings.setdefault(bound[0], []).append((entry, bound[1]))
             finally:
                 spent = time.monotonic() - t0
                 aside_spent += spent
@@ -4428,6 +4547,7 @@ def check_steps(ir, solution, ctx: Ctx):
                     and isinstance(claim, (sp.core.relational.Relational, And, Or)):
                 parsed[st.id] = claim
                 parsed_cases[st.id] = my_case_ids
+        unread_conflicting_bindings()
         ev_all = {"steps": per_step, "n_refuted": n_ref, "n_verified": n_ver, "n_unknown": n_unk,
                   "n_skipped": n_skip, "n_malformed": n_malformed, "n_total": len(solution.steps)}
         # a step left unread before its symbol was defined is read with the later definition, verify-only: a closed
@@ -4458,8 +4578,11 @@ def check_steps(ir, solution, ctx: Ctx):
             ev_all["unbound_symbols"] = sorted(unbound)
         ev_all["coverage"] = _coverage(per_step, read_claims, anchor_of, solution)
     if n_ref:
+        # the layer's own abstention flags ride on the refutation too: a later rebuild of this layer (an arg convention
+        # withdraws the refutation, `verifier._convention_steps_unknown`) keeps them, so a refuted aside or an unbound
+        # symbol still blocks a CORRECT there (review A1, DECISIONS §103)
         return result(LAYER, "fail", 0.97, True, ev_all, t.ms, primary=False, first_bad_step=first_bad,
-                      flags=["step_refuted"])
+                      flags=["step_refuted"] + (["malformed_step_claim"] if n_malformed else []) + sorted(step_flags))
     if n_malformed:
         return unknown(LAYER, "malformed_step_claim", t.ms, ev_all, flags=["malformed_step_claim"] + sorted(step_flags))
     return unknown(LAYER, "no_step_refuted", t.ms, ev_all, flags=sorted(step_flags))

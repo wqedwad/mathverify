@@ -77,7 +77,11 @@ def clopper_pearson(k: int, n: int, level: float = 0.95) -> tuple[float, float] 
     if not 0 <= k <= n:
         raise ValueError(f"k={k} outside 0..{n}")
     import mpmath as mp
-    mp.mp.dps = 30
+    with mp.workdps(30):           # local precision: the process-wide mp.dps of other callers is left alone (C7)
+        return _clopper_pearson(k, n, level, mp)
+
+
+def _clopper_pearson(k: int, n: int, level: float, mp) -> tuple[float, float]:
     a = (1 - level) / 2
 
     def solve(f, lo=mp.mpf(0), hi=mp.mpf(1)):
@@ -180,6 +184,11 @@ def conflict(a: dict[str, dict[str, Any]] | None, b: dict[str, dict[str, Any]] |
             "computed_text_differs": bool(vals_a and vals_b and vals_a != vals_b)}
 
 
+def _note_flag(f: str) -> bool:
+    """The extraction's note flags (`pipeline.extraction_flags`), on every verdict of an IR: not a reason."""
+    return f.startswith(("ir_", "roundtrip_"))
+
+
 def is_measured(r: dict[str, Any]) -> bool:
     return r.get("status") == "measured"
 
@@ -227,6 +236,14 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         "reject_reasons": dict(Counter((r.get("extraction") or {}).get("reason_class") for r in measured
                                        if not accepted(r))),
     }
+    # verifier infrastructure (C4): not a measurement, listed with its flags, and C as it would read had they counted
+    infra = [r for r in records if r.get("status") == "not_measured" and r.get("status_reason") == "verifier_infrastructure"]
+    infra_correct = sum(1 for r in infra if (outcome(r.get("options"), r["labels"]["answer_key"]) or {}).get("key_correct"))
+    s["infra_excluded"] = {"n": len(infra), "ids": [r["id"] for r in infra],
+                           "flags": dict(Counter(f for r in infra for fl in (r.get("infra") or {}).values() for f in fl)),
+                           "C_if_counted": rate(sum(1 for r in measured if o(r).get("key_correct")) + infra_correct,
+                                                len(measured) + len(infra))}
+    s["budget_stopped"] = [r["id"] for r in records if r.get("status_reason") == "budget_stop"]
     s["C"] = rate(sum(1 for r in measured if o(r).get("key_correct")), len(measured))
     s["C_given_accepted"] = rate(sum(1 for r in acc if o(r).get("key_correct")), len(acc))
     s["C_by_figure"] = _split(measured, lambda r: "şekilli" if r["labels"].get("figure") else "şekilsiz")
@@ -235,6 +252,13 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     s["C_by_task_kind"] = _split(measured, lambda r: (r.get("extraction") or {}).get("task_kind")
                                  if accepted(r) else "(IR reddedildi)")
     s["key_verdicts"] = dict(Counter(o(r).get("key_verdict") for r in acc))
+    # why the key option stayed UNKNOWN: its flags (the extraction's note flags aside), counted per item
+    unk = [r for r in acc if o(r).get("key_verdict") == "UNKNOWN"]
+    s["key_unknown_flags"] = dict(Counter(f for r in unk for f in sorted(set(
+        ((r.get("options") or {}).get(r["labels"]["answer_key"]) or {}).get("flags") or [])) if not _note_flag(f))
+        .most_common())
+    s["key_unknown_no_flag"] = sum(1 for r in unk if not [f for f in (((r.get("options") or {}).get(
+        r["labels"]["answer_key"]) or {}).get("flags") or []) if not _note_flag(f)])
     s["q"] = rate(sum(1 for r in acc if o(r).get("misread_proved")), len(acc))
     s["q_all_measured"] = rate(sum(1 for r in measured if o(r).get("misread_proved")), len(measured))
     s["q_key_refuted"] = rate(sum(1 for r in acc if o(r).get("key_refuted")), len(acc))
@@ -330,8 +354,11 @@ def _ids(xs, n=60) -> str:
 def render_md(s: dict[str, Any], meta: dict[str, Any]) -> str:
     """The run's summary in Turkish: ids and numbers only (no question text, no option text, no key letters)."""
     md = f"# P1 — gerçek soru ölçümü ({meta.get('title', '')})\n\n"
+    if meta.get("invalid"):
+        md += ("> **GEÇERSİZ KOŞU:** " + "; ".join(meta["invalid"]) + ". Bu sayılar ölçüm diye alıntılanmaz.\n\n")
     if meta.get("aborted"):
-        md += f"> **KISMİ SONUÇ: koşu durduruldu** ({meta['aborted']}). Oranlar planlanan kümeyi temsil etmez.\n\n"
+        md += (f"> **KISMİ SONUÇ: koşu durduruldu** ({meta['aborted']}). Sıra katmanlı olduğundan koşulan öğeler "
+               "planın katmanlı bir alt örneğidir; hangi katmanların kapsandığı aşağıdaki tabloda.\n\n")
     if meta.get("roundtrip_same_vendor"):
         md += ("> **Tek sağlayıcı:** gidiş-dönüş hakemleri aynı şirketin iki modeli (DECISIONS §96); kabul oranı "
                "çapraz aile koşusundan zayıf okunur.\n\n")
@@ -343,12 +370,26 @@ def render_md(s: dict[str, Any], meta: dict[str, Any]) -> str:
         md += (f"Yapılandırma: profil {cfg.get('family_profile')} · modeller {models} · ikinci çıkarım "
                f"{cfg.get('second_family') or 'yok'} · şekil açıklaması {'gönderildi' if cfg.get('with_figure_description') else 'gönderilmedi'}"
                f" · commit {cfg.get('commit')}\n\n")
-    md += ("Aralıklar Clopper–Pearson (kesin, iki yanlı %95). Tanımlar `harness/p1_metrics.py` ve DECISIONS §102; "
-           "rapor yalnız kimlik ve sayı taşır.\n\n")
+    md += ("Aralıklar Clopper–Pearson (kesin, iki yanlı %95). Tanımlar `harness/p1_metrics.py` ve DECISIONS §102, "
+           "§104; rapor yalnız kimlik ve sayı taşır.\n\n")
+    order = meta.get("order") or {}
+    if meta.get("strata"):
+        md += (f"Sıra: {order.get('kind')} (tohum {order.get('seed')}, örneklem {order.get('sample') or 'hepsi'}; "
+               f"katman {order.get('strata')}). Planlanan {meta.get('planned')}.\n\n")
+        md += "| Katman | Klasörde | Planlanan | Ölçülen | Ölçüm değil | Koşmadı |\n|---|---|---|---|---|---|\n"
+        for k, v in meta["strata"].items():
+            md += (f"| {k} | {v['folder']} | {v['planned']} | {v['measured']} | {v['not_measured']} | "
+                   f"{v['not_run']} |\n")
+        md += "\n"
     md += "## 1. Kapsama (anahtar şık CORRECT)\n\n"
     md += f"- **C = {fmt_rate(s['C'])}** (payda: ölçülen öğe; reddedilen IR C'ye karşı sayılır)\n"
     md += f"- C | IR kabul: {fmt_rate(s['C_given_accepted'])}\n"
-    md += f"- Anahtar şıkkın kararları (IR kabul edilenlerde): {s['key_verdicts']}\n\n"
+    md += f"- Anahtar şıkkın kararları (IR kabul edilenlerde): {s['key_verdicts']}\n"
+    md += (f"- Anahtar şık UNKNOWN kaldığında bayrakları (öğe sayısı; çıkarımın not bayrakları hariç): "
+           f"{s['key_unknown_flags'] or 'yok'}; bayraksız {s['key_unknown_no_flag']}\n")
+    ie = s["infra_excluded"]
+    md += (f"- Doğrulayıcı altyapı hatası yüzünden ölçüm dışı (UNKNOWN şık + {', '.join(ie['flags']) or 'bayrak yok'}): "
+           f"{ie['n']} öğe; sayılsalardı C {fmt_rate(ie['C_if_counted'])}\n\n")
     md += _tbl(s["C_by_figure"]) + "\n" + _tbl(s["C_by_exam"]) + "\n"
     if any(k != "None" for k in s["C_by_year"]):
         md += _tbl(s["C_by_year"]) + "\n"
@@ -404,6 +445,16 @@ def render_md(s: dict[str, Any], meta: dict[str, Any]) -> str:
         md += (f"- Süreç defteri: taze ${meta['ledger']['fresh_usd']:.2f}, önbellekten ${meta['ledger']['replayed_usd']:.2f}"
                f", hizmet veren modeller {meta['ledger'].get('served_models')}\n")
     md += f"- Tur sayısı dağılımı: {c['rounds']}\n"
+    sp = meta.get("spend")
+    if sp:
+        g = sp["guard"]
+        md += (f"- Harcama koruması: bu koşunun sınırı ${sp['cap_usd']:.2f} (= min(--max-cost ${sp['max_cost_usd']:.2f}, "
+               f"--budget-total ${sp['budget_total_usd']:.2f} − önceki koşular ${sp['prior_usd']:.2f})); koruma "
+               f"${g['spent_usd']:.4f} saydı (kesin olmayan ${g['uncertain_usd']:.4f}, {g['uncertain_calls']} çağrı), "
+               f"{g['calls']} çağrı, en büyük çağrı sınırı ${g['max_call_bound_usd']:.4f}, reddedilen {g['refused']}, "
+               f"sınırını aşan çağrı {len(g['violations'])}; durma: {g['stopped'] or 'yok'}\n")
+        md += (f"- Önbellek: okunan {g['cache_read_tokens']} token, yazılan {g['cache_write_tokens']} token "
+               f"(yazım primi ${g['cache_write_premium_usd']:.4f})\n")
     lt = s["latency_ms"]
     md += (f"- Süre (ms): çıkarım medyan {lt['extraction_median']}, p90 {lt['extraction_p90']}; beş şıkkın doğrulanması "
            f"medyan {lt['verify5_median']}, p90 {lt['verify5_p90']}\n\n")
@@ -415,4 +466,6 @@ def render_md(s: dict[str, Any], meta: dict[str, Any]) -> str:
     md += (f"- Ölçüm değil (API/düzenek hatası; paydalarda yok): {_ids(s['not_measured']['ids'])} "
            f"{s['not_measured']['reasons'] or ''}\n")
     md += f"- Koşmadı: {_ids(s['not_run']['ids'])} {s['not_run']['reasons'] or ''}\n"
+    md += f"- Doğrulayıcı altyapısı (ölçüm dışı): {_ids(s['infra_excluded']['ids'])}\n"
+    md += f"- Harcama koruması çağrıyı reddetti (ölçüm dışı): {_ids(s['budget_stopped'])}\n"
     return md

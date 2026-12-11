@@ -182,7 +182,8 @@ _NOT_PROVEN_FLAGS = {"cas_failed", "cas_unreliable", "cas_timeout", "completenes
                      # a step that ran out of its time: undecided, said on the result (DECISIONS §97)
                      "step_check_timed_out"}
 # what a layer notes, no abstention: the scope of a verdict, a notation read, the pipeline's steps, a layer's own result
-_NOTE_FLAGS = {"answer_from_option_letter", "answer_level_only", "steps_not_checked", "payload_cleaned",
+_NOTE_FLAGS = {"answer_from_option_letter", "answer_level_only", "steps_not_checked", "no_written_claim",
+               "payload_cleaned",
                "payload_notation_normalized", "naturals_readings_agree", "domain_list_readings_agree",
                "arg_readings_agree", "arg_range_declared", "arg_range_from_options", "ir_extracted",
                "ir_repaired_once", "ir_repaired_twice", "roundtrip_borderline", "restructure_deterministic_only",

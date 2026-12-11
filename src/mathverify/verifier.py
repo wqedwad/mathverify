@@ -24,7 +24,7 @@ from .router import route, DEFERRED_KINDS
 from .solution import MalformedSolution, Solution
 from .steps import check_steps
 from .steps.deterministic import STEP_CHECK_CRASHED, STEP_CHECK_TIMED_OUT, STEP_SYMBOLS_UNBOUND, \
-    step_account, unread_is_symbol
+    Account, step_account, unread_is_symbol
 from .types import ArgumentGap, ArgumentStatus, LayerResult, VerificationResult
 from .versions import collect_versions
 
@@ -1279,6 +1279,28 @@ def scope_note(flags: list[str], verdict: str, argument: ArgumentStatus | None =
 _WINDOWED_KINDS = frozenset({"derivative", "tangent_line", "antiderivative", "limit"})
 
 
+# the verifier's positive word that a solution writes no claim at all (no step with a non-empty claim, of any kind): the
+# only ground on which a missing step layer reads as `answer_only` (review A2, DECISIONS §103). A note, never a block.
+NO_WRITTEN_CLAIM = "no_written_claim"
+
+# What each step account means for the argument (review A3): every member of the closed set mapped, checked at import,
+# and an account outside it is a gap (`argument_status`). STATES_ANSWER is the account before the answer's certificate
+# is known; `argument_status` passes that knowledge, so seeing it there is a reading it cannot place: a gap.
+_ACCOUNT_EFFECT: dict = {
+    Account.V: "verified", Account.V_ASIDE: "verified",
+    Account.DEF: "neutral", Account.ASSUME: "neutral", Account.PROSE: "neutral", Account.RESTRICT: "neutral",
+    Account.UNREAD: "unread", Account.STATES_ANSWER: "undecided",
+    Account.ASIDE_UNREAD: "aside_unread", Account.ASIDE_REFUTED: "aside_refuted",
+    Account.REFUTED: "refuted",
+}
+_GAP_OF_EFFECT = {"unread": ArgumentGap.CLAIM_UNDECIDED, "undecided": ArgumentGap.CLAIM_UNDECIDED,
+                  "aside_unread": ArgumentGap.UNCHECKED_KIND_CLAIM_UNREAD,
+                  "aside_refuted": ArgumentGap.UNCHECKED_KIND_CLAIM_REFUTED}
+if set(_ACCOUNT_EFFECT) != set(Account) or not set(_ACCOUNT_EFFECT.values()) <= set(_GAP_OF_EFFECT) | {
+        "verified", "neutral", "refuted"}:
+    raise RuntimeError("argument_status: the step accounts and their effects are out of step")
+
+
 def argument_status(layers: list[LayerResult], flags: list[str],
                     extra_gaps: list[str] | tuple[str, ...] = ()) -> tuple[ArgumentStatus, list[str]]:
     """(status, gaps): what was read of the written argument (design P2 §2, §6; DECISIONS §101), from the step
@@ -1298,31 +1320,44 @@ def argument_status(layers: list[LayerResult], flags: list[str],
     gaps: set[str] = {str(g.value if isinstance(g, ArgumentGap) else g) for g in extra_gaps}
     step = next((la for la in reversed(layers) if la.layer == "steps.refute"), None)
     if step is None:
-        gaps.add(ArgumentGap.STEPS_NOT_RUN.value if "steps_not_checked" in flags else ArgumentGap.NO_CLAIM.value)
-        partial = gaps & {ArgumentGap.STEPS_DOWNGRADED.value}
-        return (ArgumentStatus.PARTLY_READ if partial else ArgumentStatus.ANSWER_ONLY), sorted(gaps)
+        # no step layer: `answer_only` only on the verifier's positive word that the solution writes no claim at all
+        # (NO_WRITTEN_CLAIM); a solution whose claims were not read (run_steps=False, a crash, a caller that lost the
+        # layer) is `partly_read`, and STEPS_NOT_RUN never goes with another status (review A2, DECISIONS §103)
+        if NO_WRITTEN_CLAIM in flags:
+            gaps.add(ArgumentGap.NO_CLAIM.value)
+            partial = gaps - {ArgumentGap.NO_CLAIM.value}
+            return (ArgumentStatus.PARTLY_READ if partial else ArgumentStatus.ANSWER_ONLY), sorted(gaps)
+        gaps.add(ArgumentGap.STEPS_NOT_RUN.value)
+        return ArgumentStatus.PARTLY_READ, sorted(gaps)
     ev = step.evidence if isinstance(step.evidence, dict) else {}
     if step.verdict == "fail":
         return ArgumentStatus.REFUTED, sorted(gaps)
-    if "coverage" not in ev:
-        # the layer crashed (`layer_exception`) or came from a record without the reading: nothing was read
+    entries = ev.get("steps")
+    if "coverage" not in ev or not isinstance(entries, list) or len(entries) != ev.get("n_total"):
+        # the layer crashed (`layer_exception`), came from a record without the reading, or its entries do not cover
+        # the solution's steps: what was not read is not known, so nothing counts as read (review A3)
         gaps.add(ArgumentGap.STEPS_NOT_RUN.value)
         return ArgumentStatus.PARTLY_READ, sorted(gaps)
     certified = any(la.primary and la.hard and la.verdict == "pass" for la in layers)
     verified, anchored = 0, False
-    for e in ev.get("steps") or []:
-        acct = step_account(e, certified)
-        if acct == "UNREAD":
-            gaps.add((ArgumentGap.CLAIM_UNREAD_SYMBOL if unread_is_symbol(e) else ArgumentGap.CLAIM_UNDECIDED).value)
-        elif acct == "ASIDE_UNREAD":
-            gaps.add(ArgumentGap.UNCHECKED_KIND_CLAIM_UNREAD.value)
-        elif acct == "ASIDE_REFUTED":
-            gaps.add(ArgumentGap.UNCHECKED_KIND_CLAIM_REFUTED.value)
-        elif acct == "REFUTED":
+    for e in entries:
+        try:
+            acct = Account(step_account(e, certified) if isinstance(e, dict) else None)
+        except ValueError:
+            acct = None                                # no account of the closed set: a gap, below
+        effect = _ACCOUNT_EFFECT.get(acct)
+        if effect == "refuted":
             return ArgumentStatus.REFUTED, sorted(gaps)
-        elif acct in ("V", "V_ASIDE"):
+        if effect == "verified":
             verified += 1
             anchored = anchored or bool(e.get("anchor"))
+        elif effect == "neutral":
+            pass
+        elif effect is not None:
+            gaps.add((ArgumentGap.CLAIM_UNREAD_SYMBOL if effect == "unread" and unread_is_symbol(e)
+                      else _GAP_OF_EFFECT[effect]).value)
+        else:
+            gaps.add(ArgumentGap.CLAIM_UNDECIDED.value)
     step_flags = set(step.flags)
     if STEP_CHECK_TIMED_OUT in step_flags:
         gaps.add(ArgumentGap.STEP_CHECK_TIMED_OUT.value)
@@ -1529,6 +1564,21 @@ def _verify_arg_readings(problem_ir: ProblemIR | dict, solution: Solution | dict
                     flags=["arg_convention"])], flags
 
 
+# the flags that say a layer refuted: withdrawn with the refutation, every other flag of the layer stays
+_REFUTATION_FLAGS = frozenset({"step_refuted"})
+
+
+def withdrawn(la: LayerResult, reason: str, evidence: dict | None = None, extra: list[str] | tuple = ()) -> LayerResult:
+    """`la` made "unknown" (a refutation or a certificate's decision withdrawn as a convention, an advisory claim, a
+    claim that is no value) with every flag it carried but the refutation's own, and `extra`. Rebuilt with bare
+    flags, the step layer of an arg convention lost `unchecked_claim_refuted` and `step_symbols_unbound`, and a
+    solution with a refuted note or an unbound symbol was CORRECT on that path while UNKNOWN on every other (review A1,
+    DECISIONS §103). Every place that rebuilds a layer goes through here (`test_no_layer_rebuild_drops_flags`)."""
+    flags = [f for f in la.flags if f not in _REFUTATION_FLAGS]
+    flags += [f for f in extra if f not in flags]
+    return unknown(la.layer, reason, la.latency_ms, la.evidence if evidence is None else evidence, flags=flags)
+
+
 def _step_statuses(ls: list[LayerResult]) -> dict:
     st = next((la for la in ls if la.layer == "steps.refute"), None)
     return {e.get("index"): e.get("status") for e in ((st.evidence or {}).get("steps", []) if st else [])}
@@ -1561,7 +1611,7 @@ def _convention_steps_unknown(layers_a: list[LayerResult], layers_b: list[LayerR
                 if left:
                     la = replace(la, evidence=ev, first_bad_step=left[0])
                 else:
-                    la = unknown(la.layer, "no_step_refuted", la.latency_ms, ev)
+                    la = withdrawn(la, "no_step_refuted", ev)
             out.append(la)
         return out
     return neutral(layers_a), neutral(layers_b)
@@ -1689,10 +1739,9 @@ def _incorrect_in_both(layers_a: list[LayerResult], layers_b: list[LayerResult])
             if both:
                 la = replace(la, evidence=ev, first_bad_step=both[0])
             else:
-                la = unknown(la.layer, "no_step_refuted_in_both_arg_readings", la.latency_ms, ev)
+                la = withdrawn(la, "no_step_refuted_in_both_arg_readings", ev)
         elif la.hard and la.verdict == "fail" and la.layer not in common:
-            la = unknown(la.layer, "fails in one arg reading only: a convention", la.latency_ms, la.evidence,
-                         flags=["arg_convention"])
+            la = withdrawn(la, "fails in one arg reading only: a convention", extra=["arg_convention"])
         out.append(la)
     return out
 
@@ -1827,6 +1876,8 @@ def _verify_layers(problem_ir: ProblemIR | dict, solution: Solution | dict, seed
         scope_flags.append("steps_not_checked")
     elif not any(st.kind in ("eq", "compute") and st.claim for st in solution.steps):
         scope_flags.append("answer_level_only")
+    if not any(st.claim.strip() for st in solution.steps):
+        scope_flags.append(NO_WRITTEN_CLAIM)        # the only ground for `answer_only` without a step layer (A2)
 
     clean_flags = _sanitize_payload(solution, ctx) + scope_flags
 
@@ -1988,11 +2039,11 @@ def _certify_once(problem_ir: ProblemIR, solution: Solution, ctx, modules: list,
         # recovered claim directly, so a solution that chose the right letter was INCORRECT when
         # the extractor picked up an intermediate set from the prose (audit of 25 Sep 2026).
         if solution.claimed_answer.payload_source == "recovered_text" and lr.verdict == "fail":
-            lr = unknown(name, "recovered_claim_refuted: the reconstructed payload is advisory, not refuted",
-                         lr.latency_ms, lr.evidence, flags=["recovered_answer_refuted"])
+            lr = withdrawn(lr, "recovered_claim_refuted: the reconstructed payload is advisory, not refuted",
+                           extra=["recovered_answer_refuted"])
         if claim_not_read and lr.verdict == "fail":
-            lr = unknown(name, "claim_not_read_refuted: a claim naming the unknown is no value, not refuted",
-                         lr.latency_ms, lr.evidence, flags=["claim_is_not_a_value"])
+            lr = withdrawn(lr, "claim_not_read_refuted: a claim naming the unknown is no value, not refuted",
+                           extra=["claim_is_not_a_value"])
         certs.append(lr)
     return certs
 
@@ -2020,8 +2071,7 @@ def _certify(problem_ir: ProblemIR, solution: Solution, ctx, modules: list, clai
         return certs
     why = (f"unit_convention: the claim's {''.join(sorted(marks))} read as a unit ({unit_state}) and as a plain number "
            f"({plain_state}) decide differently")
-    return [unknown(l.layer, why, l.latency_ms, l.evidence, flags=[UNIT_CONVENTION]) if l.verdict in ("pass", "fail")
-            else l for l in certs]
+    return [withdrawn(l, why, extra=[UNIT_CONVENTION]) if l.verdict in ("pass", "fail") else l for l in certs]
 
 
 # ---- '%' and '°' are unit marks (final attack G1RK-3) -------------------------------------------------------------

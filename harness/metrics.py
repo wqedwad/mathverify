@@ -9,8 +9,8 @@ Two label views are reported:
 P2 (DECISIONS §101): the solution-level reading of the verifier is `solution_verdict` (CORRECT only when no
 machine-readable claim was left unread or undecided). Every existing key keeps reading `verdict`, unchanged; the new
 keys (`solution_level_strict`, `B_coverage_solution`, `D_false_accept_solution`, `argument_by_cell`) read
-`solution_verdict` and `argument`. A record without them (a run before P2) is read fail-closed: no solution-level
-CORRECT.
+`solution_verdict` and `argument`, fail-closed: a solution-level CORRECT needs `verdict`, `argument` and the stored
+`solution_verdict` to agree (`solution_verdict` below); a record without them (a run before P2) has none.
 """
 from __future__ import annotations
 
@@ -23,12 +23,19 @@ def _prec(tp: int, fp: int) -> float | None:
 
 
 def solution_verdict(r: dict[str, Any]) -> str:
-    """The record's solution-level verdict (`VerificationResult.solution_verdict`). A record written before P2 has
-    none: its CORRECT is not a solution-level one (fail-closed), INCORRECT stays."""
-    v = r.get("solution_verdict")
-    if v is not None:
-        return v
-    return "INCORRECT" if r.get("verdict") == "INCORRECT" else "UNKNOWN"
+    """The record's solution-level verdict (`VerificationResult.solution_verdict`), fail-closed: CORRECT only when the
+    record's `verdict` is CORRECT, its `argument` is one under which a CORRECT is a solution-level one and its stored
+    `solution_verdict` says CORRECT too (the minimum of the stored value and the recomputed one). A stored CORRECT next
+    to `verdict` UNKNOWN was counted CORRECT (review A6, DECISIONS §103). INCORRECT stays INCORRECT, as in the result;
+    a record written before P2 (no `argument`, no `solution_verdict`) has no solution-level CORRECT."""
+    from mathverify.types import _SOLUTION_LEVEL_OK
+    verdict = r.get("verdict")
+    if verdict == "INCORRECT":
+        return "INCORRECT"
+    if verdict != "CORRECT":
+        return "UNKNOWN"
+    ok = {a.value for a in _SOLUTION_LEVEL_OK}
+    return "CORRECT" if r.get("argument") in ok and r.get("solution_verdict") == "CORRECT" else "UNKNOWN"
 
 
 def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:

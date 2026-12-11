@@ -610,9 +610,9 @@ bulut el kitabı `docs/BULUT.md`. Kararların hepsi `bulut-2026-09-24` dalında.
     5. *Hata enjeksiyonu (`harness/argument_fuzz.py`, API'siz, 4 işçiyle 183 s).* 150 öğe, 2503 varyant; kabul = CORRECT. Yan iddia olarak yazılmış kanıtlı yanlış iddia (b1 üç tür ve b2, 828 varyant): `verdict` altında 7, `solution_verdict` altında **0** (821'i okununca çürüyor, 7'si okunamıyor ve `partly_read`). Bildirilmemiş sembollü yanlış adım (b3, 207): 0/0; prototipin b3'ü `+ qq - qq` yazdığı için sembol ayrıştırmada siliniyordu, burada `+ qq` iki tarafta. Karara bağlanamayan konumda yanlış iddia (u, 16): `verdict` 3, `solution_verdict` 0. Ara adım yanlış (c): adım katmanı 133/133 ve 118/118 çürütüyor; kalan kabuller (3 ve 1) belirsiz integralde `+ 1`, yani başka bir ilkel: geçerli çözüm. Dolgu: a1 150, a2 101 varyantta çözüm düzeyinde kayıp 0, kazanç 0; yalnız dolgu (g1) 150/150, cevabı bir kez yazan satır (g2) 121/123, çapa adımı tek başına (g4) 110/111. Bunlar §101.3'ün sonucudur: "gerekçe" deterministik kuralla istenemez.
     6. *Gerçek çözücü çıktısında bedel (yeni ölçüm, tasarımda yoktu).* K4'ün 278 kayıtlı çözümünde (Muse Spark 1.3) `verdict` CORRECT 274; bunların `argument`'ı `reaches_answer` 127, `claims_verified` 6, **`partly_read` 141**, yani `solution_verdict` CORRECT 133. `partly_read`'in 84'ü yalnız okunamayan yan iddiadan (`assert x > 0` gibi tanım kümesi hatırlatmaları; `conclude x in Interval(3, oo)`, `S = 24`, `C = 70°` gibi bağıntı olmayan ya da okunamayan sonuç cümleleri), 26'sı yalnız karara bağlanamayan `eq` adımından, 31'i ikisinden. `unchecked_claim_refuted` hiçbirinde çıkmadı. Tasarımın §8'de ölçülemedi dediği risk bu: evalset'te iddialı yan adım 19 öğede, K4'te 273 çözümde var. Kapı `solution_verdict`'e bağlanırsa gerçek çıktıda onayın yaklaşık yarısı UNKNOWN olur; çare iki yönlü: çözücü istemi (kısıt hatırlatması iddiasız ya da `case`, sonuç `conclude`'da cevap biçiminde) ya da tanım kümesi hatırlatmasının ayrı okunması. Karar §101.8'de.
     7. *Bilinen sınır.* `tyt-prob-018` her kuraldan geçer (`reaches_answer`): kusur düz yazıdaki gerekçede; "çözüm yazılmamış" durumu kapı değil etikettir. Çıkarılmış IR yolu ve B yolu (LLM) koşulmadı. Testler `tests/test_p2_argument_status.py` (87 durum): `tyt-prob-001` üzerinde dört sonda, üç türde yanlış yan iddia, doğru `assert`, yanlış varsayımlı `case`, yan iddianın öncül olmadığı, karara bağlanamayan iki yanlış iddia, 20 öğede dolgu değişmezliği, 26 öğede anahtar bozma, enum ve `solution_verdict` tablosu, 280 öğe regresyonu (hücre/karar sayıları, 106/28/14/3, 14 kimlik, yan iddiaları boşaltılınca karar aynı). Tam takım (`-n 4`): 6343 geçti, 101 atlandı, 0 hata.
-    8. *Kararlar (11 Aralık 2026, proje yönetimi; ölçüm harcaması dışındaki teknik kararlar).* (a) `verify()`'ın `verdict`'i değişmez; kabul kapısı ve çözüm düzeyi ölçüler `solution_verdict`'i okur. §101.6'nın bedeli yüzünden kapı gerçek çözücü çıktısında ölçülmeden önce yan iddiaların okunması genişletilir (tanım kümesi hatırlatması, cevap biçimindeki `conclude`); bu yapılmadan gerçek soru ölçümü koşulmaz, çünkü onayın yarısını okuma eksiği belirler. (b) Okununca çürüyen yan iddia UNKNOWN (uygulandığı gibi): not bir varsayım olabilir, belirsizlik UNKNOWN'dır. (c) `answer_only` ve çapasız `claims_verified` çözüm düzeyinde onaylanır ve etiketlenir; engellemek tek satır dolguyla aşılıyor (§101.3), etiketsiz kapı ise yanlış güven verir. (d) D tipi öğelerin elle etiketlenmesi açık kalıyor: `tyt-prob-018` sınıfını hiçbir deterministik kural yakalamıyor; insan etiketi ya da bağımsız eleştirmen gerektirir (tasarım E6).
+    8. *Kararlar (11 Aralık 2026, proje yönetimi; ölçüm harcaması dışındaki teknik kararlar).* (a) `verify()`'ın `verdict`'i değişmez; kabul kapısı ve çözüm düzeyi ölçüler `solution_verdict`'i okur. *Düzeltme (11 Aralık 2026, §103):* kodda bir kabul kapısı yok; `solution_verdict`'i yalnız `harness/metrics.py`'nin çözüm düzeyi anahtarları okur, yanlış onay sayıları (`run_solver`, `run_p1`, `run_stage`) `verdict` okur. §101.6'nın bedeli yüzünden kapı gerçek çözücü çıktısında ölçülmeden önce yan iddiaların okunması genişletilir (tanım kümesi hatırlatması, cevap biçimindeki `conclude`); bu yapılmadan gerçek soru ölçümü koşulmaz, çünkü onayın yarısını okuma eksiği belirler. (b) Okununca çürüyen yan iddia UNKNOWN (uygulandığı gibi): not bir varsayım olabilir, belirsizlik UNKNOWN'dır. (c) `answer_only` ve çapasız `claims_verified` çözüm düzeyinde onaylanır ve etiketlenir; engellemek tek satır dolguyla aşılıyor (§101.3), etiketsiz kapı ise yanlış güven verir. (d) D tipi öğelerin elle etiketlenmesi açık kalıyor: `tyt-prob-018` sınıfını hiçbir deterministik kural yakalamıyor; insan etiketi ya da bağımsız eleştirmen gerektirir (tasarım E6).
     9. *Yan iddiaların okunmasının genişletilmesi (§101.8 (a); 11 Aralık 2026, Opus 5.5).* **Sınıflama.** K4'ün `partly_read` 141 çözümünde 275 okunmamış girdi, kök nedene göre (bir çözüm birden çok sınıfta olabilir; parantezde girdi sayısı): yan iddia sınıfları: tanım kümesi hatırlatması (R, `assert x > 0`, `x != 2`) 54 çözüm (limit 14, seri toplamı 8, `evaluate` 6, kapalı biçim 5, ilkel 5, çözüm sayısı 5, belirli integral 4, ekstremum 3, türev 2, denklem 2); küme/aralık cevabının koşul olarak yeniden yazılması (C1, `x in Interval(3, oo)`) 28 (28); `ad = değer` sonucu (C2, `S = 24`, `C = 70°`, `m=3`) 14; lineer cebirde bildirilmemiş nesne (C4, `A**(-1) = ...`) 14; IR'da olmayan sembolle hatırlatma (R3, `AC > 0`) 10; hesap işleçli sonuç (C3, `Integral(...) = ...`) 9; boş küme için `False` 2. `eq` sınıfları: örnek noktada karşı örnek yok (`no_counterexample`) 32 (47); tanımlayıcı eşitlik 23 (30); öncüller tutarsız/çözülemedi 6 (22); gerekçesiz 4 (16). Tek sınıflı kümeler: C1 28, `eq` karşı örnek yok 15, C4 14, `eq` tanımlayıcı 11, R limit 10, R3 10, C2 7.
-       **Okumalar** (`steps/deterministic.py`; hepsi yalnız doğrulamak için, öncül havuzuna girmez, kendi başına çürütme olmaz; çürüyen yan iddia yine `unchecked_claim_refuted` → UNKNOWN). (i) *Hatırlatma, doğrulanmış:* tek bir bildirilmiş değişkende eşitsizlik, `!=` ya da bunların `&`'i (eşitlik asla); IR'ın o değişken için bildirdiği bölge (`Ctx.domain_for`: tanım kümesi, kısıtlar, `_WRITTEN_PARAMS` türlerinde yazılı koşullar, görev aralığı) boş değilse ve iddianın kendi yazılı tanımlılık koşullarıyla (ilke 12, `(1/x) != 0`'da `x != 0`) birlikte iddiayı gerektiriyorsa `verified`. "Cevapla tutarlı" ölçüt olarak reddedildi: cevap noktasında doğru olmak argümanın dolaştığı bölge hakkında bir şey söylemez. (ii) *Hatırlatma, kısıt:* yeni okuma `restriction`, yeni hesap `RESTRICT`: okunmamış değil, doğrulanmış da değil, asla çapa değil (`argument_status` değişmedi, ikisini de saymıyor). Yalnız işlecin bağlı değişkeninde (limit, türev, ilkel, belirli integral, ekstremum, teğet; değişken `params["var"]`, `conclude` değil) ve boş olmayan biçimde: bölge ∩ işlenenin yazılı tanım kümesi iddiayı gerektiriyorsa; limitte iddianın dışladığı küme her istenen yanda limit noktasından uzak olmalı ve kalan küme noktaya yaklaşmalı (`x -> 0+`'da `x > 0` kısıt, iki yönlü `x -> 2`'de `x > 2` okunmaz, `x -> oo`'da sınırlı bir dışlama kısıt). (iii) *Cevabın yeniden yazılması* (`conclude`, `restates_answer`): küme cevabı görev değişkeninde koşul (`x in S`, `Contains(x, S)`, `|`/`&`, kesin çözüm kümesi `condition_set` ile, eşitlik `equivalent_to` ile) ya da değersiz bir adın üyeliği; değer/ifade/sayı cevabı `sol = sağ` olarak, sol taraf değeri olmayan bir ad (bildirilmemiş, SymPy'nin `S`'si, `C` → binom), bu adların demeti ya da görevin nesnesi IR'ın yazdığı gibi; hesap işleci içeren taraf okunmaz. Derece işareti yalnız `synthetic_geometry`'de hedef `angle(` iken iki taraftan silinir (`geometry_numeric`); başka yerde derece işareti → okunmaz, radyan yazımı derece cevabına eşit değildir. Yalnız cevap sertifikalıysa doğrulanmış sayılır (`step_account`, `states_answer` gibi). Bu sırada önceden var olan bir gevşeklik kapatıldı: değersiz bir ada değer bağlayan `conclude` (`L = 3`, `AC = 13`) `solver_definition` ile DEF sayılıyordu, yani cevap 16 iken `Answer = 25` de geçiyordu; şimdi cevabı yeniden yazıyorsa `states_the_answer`, sayısal cevapla çelişiyorsa okunmamış (`conclusion_contradicts_the_answer`), ikisi de değilse (vektör cevapta `y=1`) DEF kalır. (iv) *Hesap içeren yan iddia:* `eq` okuması karara bağlayamadıysa ve tanım/yeniden tanım yoksa adım ad alanında `compute` olarak okunur; sonuç yalnız `verified`/`refuted` ve gerekçesiz ise alınır.
+       **Okumalar** (`steps/deterministic.py`; hepsi yalnız doğrulamak için, öncül havuzuna girmez, kendi başına çürütme olmaz; çürüyen yan iddia yine `unchecked_claim_refuted` → UNKNOWN). (i) *Hatırlatma, doğrulanmış:* tek bir bildirilmiş değişkende eşitsizlik, `!=` ya da bunların `&`'i (eşitlik asla); IR'ın o değişken için bildirdiği bölge (`Ctx.domain_for`: tanım kümesi, kısıtlar, `_WRITTEN_PARAMS` türlerinde yazılı koşullar, görev aralığı) boş değilse ve iddianın kendi yazılı tanımlılık koşullarıyla (ilke 12, `(1/x) != 0`'da `x != 0`) birlikte iddiayı gerektiriyorsa `verified`. "Cevapla tutarlı" ölçüt olarak reddedildi: cevap noktasında doğru olmak argümanın dolaştığı bölge hakkında bir şey söylemez. (ii) *Hatırlatma, kısıt:* yeni okuma `restriction`, yeni hesap `RESTRICT`: okunmamış değil, doğrulanmış da değil, asla çapa değil (`argument_status` değişmedi, ikisini de saymıyor). Yalnız işlecin bağlı değişkeninde (limit, türev, ilkel, belirli integral, ekstremum, teğet; değişken `params["var"]`, `conclude` değil) ve boş olmayan biçimde: bölge ∩ işlenenin yazılı tanım kümesi iddiayı gerektiriyorsa; limitte iddianın dışladığı küme her istenen yanda limit noktasından uzak olmalı ve kalan küme noktaya yaklaşmalı (`x -> 0+`'da `x > 0` kısıt, iki yönlü `x -> 2`'de `x > 2` okunmaz, `x -> oo`'da sınırlı bir dışlama kısıt). (iii) *Cevabın yeniden yazılması* (`conclude`, `restates_answer`): küme cevabı görev değişkeninde koşul (`x in S`, `Contains(x, S)`, `|`/`&`, kesin çözüm kümesi `condition_set` ile, eşitlik `equivalent_to` ile) ya da değersiz bir adın üyeliği; değer/ifade/sayı cevabı `sol = sağ` olarak, sol taraf değeri olmayan bir ad (bildirilmemiş, SymPy'nin `S`'si, `C` → binom), bu adların demeti ya da görevin nesnesi IR'ın yazdığı gibi; hesap işleci içeren taraf okunmaz. Derece işareti yalnız `synthetic_geometry`'de hedef `angle(` iken iki taraftan silinir (`geometry_numeric`); *Düzeltme (11 Aralık 2026, §103 M4):* yalnız tek bir sayının sonundaki işaret silinir; `7°*10°`, `70*sin(90°)` okunmaz. başka yerde derece işareti → okunmaz, radyan yazımı derece cevabına eşit değildir. Yalnız cevap sertifikalıysa doğrulanmış sayılır (`step_account`, `states_answer` gibi). Bu sırada önceden var olan bir gevşeklik kapatıldı: değersiz bir ada değer bağlayan `conclude` (`L = 3`, `AC = 13`) `solver_definition` ile DEF sayılıyordu, yani cevap 16 iken `Answer = 25` de geçiyordu; şimdi cevabı yeniden yazıyorsa `states_the_answer`, sayısal cevapla çelişiyorsa okunmamış (`conclusion_contradicts_the_answer`), ikisi de değilse (vektör cevapta `y=1`) DEF kalır. *Düzeltme (11 Aralık 2026, §103 M2):* DEF kalmaz; cevabı yeniden yazmayan `conclude ad = değer` okunmamıştır (`conclusion_is_not_the_answer`), vektör cevapta `y=1` dahil. (iv) *Hesap içeren yan iddia:* `eq` okuması karara bağlayamadıysa ve tanım/yeniden tanım yoksa adım ad alanında `compute` olarak okunur; sonuç yalnız `verified`/`refuted` ve gerekçesiz ise alınır.
        **Ölçüm.** K4 278: karar, bayrak, ilk kötü adım değişimi 0. CORRECT 274'te `argument` `reaches_answer` 127 → 193, `claims_verified` 6 → 3, `partly_read` 141 → **78**; `solution_verdict` CORRECT 133 → **196** (+63, düşen 0). Yükselen 63: ayt-int-001/005/010/014/021, ayt-lim-001/002/004/005/007/008/010/011/012/013, ayt-trig-001/005/009/010/014/018/020, ayt-tur-004/014, tyt-den-002/004/007/008/010/013/014, tyt-esf-001/002/008/011/012, tyt-geo-005/006/011/016/017/019/020, tyt-kap-001…009, uni-001/006/010/018, uni-la-002/004/007/009/013/015/018. Okuma değişimi: `assert` → doğrulanmış 53, → kısıt (limit noktası) 21, → kısıt (işlenen tanım kümesi) 9; `conclude` → `states_the_answer` 59 (15'i eski DEF), → `compute` okumasıyla doğrulanmış 5. Çelişen `conclude` K4'te 0. Evalset 280 (el IR'ı): karar, güven, ilk kötü adım, bayrak değişimi 0; `argument` değişimi **0** (151 CORRECT'te 106/28/14/3 aynen, `solution_verdict` CORRECT 137 aynen); boşluk değişimi 2 (tyt-den-001 `x > 3` ve tyt-den-003 `x != 3` yazılı koşulla doğrulandı, `unchecked_kind_claim_unread` düştü; ikisi `eq` yüzünden `partly_read` kalıyor). `fark.py` 558 (`8f74299`'a karşı): karar, ilk kötü adım, adım durumu, K4 etiketi değişimi 0; bilgi satırında bayrak, katman ve adım gerekçesi değişimi de 0. Hata enjeksiyonu (`argument_fuzz`, 150 öğe, 2503 varyant): b sınıfları ve u `solution_verdict` altında **0** kabul (önce de 0); `verdict` altında b1 `conclude` 2 → 1, b2 1 → 0 (hesap okuması daha çok çürütüyor); a1/a2 kayıp ve kazanç 0; öteki sınıflar aynı. Anahtar bozma: dört yeni okumada (`test_key_corruption_leaves_the_aside_reading`) ve `run_eval` sızıntı sınaması (geçti) fark yok. Süre (`run_eval --no-adversarial`, dönüşümlü iki çift): 110,6 / 114,7 s → 114,5 / 107,8 s, ortalama 112,6 → 111,2 s (gürültü içinde).
        **Kalan `partly_read` 78** (kesin sınıf kümeleri): `eq` karşı örnek yok 26, `eq` tanımlayıcı 14, R3 bildirilmemiş sembollü hatırlatma 10, C4 `A**(-1) = ...` / `A**3 = ...` (sol taraf ad değil, nesne IR'da yok) 7, C2 `k = ...` (kapalı biçimde `k` bildirilmiş değişken, görev nesnesi değil) + `eq` tanımlayıcı 5, `eq` tanımlayıcı + karşı örnek yok 4, C3 (`Limit(..., dir='+')` anahtar sözcüğünü korumalı ayrıştırıcı reddediyor; `Ne(Limit, Limit) = True` bozuk) 4, `False` + öncüller tutarsız 2, `eq` gerekçesiz 2, karşı örnek yok + tutarsız 2, gerekçesiz + tutarsız 2. Okunmayanlar ve nedeni: IR'da olmayan sembol (`AC > 0`) bölgesi bilinmeyen bir nicelik hakkındadır, bildirilmemiş sembol okunmaz kuralı (kural 3) korunur; problemin gerektirmediği durum kısıtı `case`'tir, iddia değil; C4/C2'de sol tarafın görev nesnesi olduğu bilinemez (yazan ad mı, değişken mi). **`eq` sınıfları (yalnız inceleme, uygulanmadı):** tam sayı alanındaki sonuçlar (tyt-kap-016…020, tyt-say-002/015: `10 - x >= 1`, `x <= 9`) tam sayı akıl yürütmesi ya da sınırlı sayma ister; "olsun"/kritik nokta tanımları (`n = 6`, `3*x**2 - 3 = 0`) seçim adımıdır, çözücü `case` yazmalı; tam sayı değişkenli özdeşlikler (`1/(k*(k+1)) = 1/k - 1/(k+1)`, `Sum` kapalı biçimleri) yalnız örnekle sınanıyor; tutarsız öncüller elenen aday ya da boş kümedir (tyt-den-003, `m=-5`); parametrik bağıntılar (`equation_of` `y = 2*x`, `sin(x)=1/2`). Verilen bir öncülü yeniden yazan iddiayı tanıyan kural ucuz ama tek başına hiçbir çözümü açmıyor (aynı çözümlerde başka adımlar da bloke), eklenmedi. Genel ve ucuz bir sağlam okuma yok; sırada çözücü istemi (`case` kullanımı) ya da tam sayı alanında sınırlı sayma var.
        **Sağlamlık.** Hiçbir okuma kararı değiştirmez, öncül olmaz, kendi başına çürütme olmaz; `truth`/altın alan okunmaz. Kısıt doğrulanmış sayılmaz ve çapa olmaz; durum kısıtı ve bildirilmemiş sembol okunmamış kalır; yanlış yeniden yazım (küme, değer, derece/radyan, yanlış nesne) `states_the_answer` olmaz; sertifikasız cevabın yeniden yazımı ASIDE_UNREAD'dir. Testler `tests/test_aside_reading.py` (34 durum): doğrulanmış/kısıt hatırlatmalar, cevap 16 iken `a > 17` (çürür → UNKNOWN), limit 2'de `x > 5` ve iki yönlü `x > 2`, `x**2`'nin ilkelinde `x > 0`, `q > 0`, pozitif tam sayıda `y >= 2`, yanlış küme/değer/ad, `C = 71°`, `C = 7*pi/18`, uzunluk hedefinde `S = 10°`, `x = 9` (nesne `x + y`), `AC = 11`, yanlış `Integral(log(x), x) = x*log(x)` (çürür), kısıt çapa değil, anahtar bozma, öncül havuzu. Tam takım (`-n 4`, 34 dk): 6376 geçti, 101 atlandı, 1 hata: `test_cloud_scripts::test_setup_env_stopped_at_the_time_cap…` (yük altında 15 s süre sınırı; tek başına geçiyor, bu değişiklikle ilgisiz).
@@ -623,3 +623,191 @@ bulut el kitabı `docs/BULUT.md`. Kararların hepsi `bulut-2026-09-24` dalında.
     4. *Kuru koşu (API'siz; sentetik 280 öğe = 86 soru, beş şıklı 85).* El IR'ıyla (`--extraction hand --include-exemplars`): C 82/85 = 0,965 [0,900; 0,993], anahtar UNKNOWN 3 (`ayt-ana-001`, `ayt-ana-003`: `equation_of`; `ayt-tur-003`: `tangent_line`), q 0/85 [0; 0,042], yanlış şık CORRECT 0/340 (INCORRECT 328, UNKNOWN 12), soru düzeyinde 0/85. Az-örnek soruları dışarıda (43 soru): C 43/43, 0/172. Bu yol haritasının 0/1108'inin (277 öğe × 4; depoda yok, yeniden ölçülmedi) soru başına yeniden ölçümüdür. Arşivlenmiş çıkarımlarla (`reports/arsiv/2026-09-24/f3_results.json`; eski istemler, `claude-opus-5` + Meta): 43 sorudan ölçülen 11 (API hatası 25, kayıt yok 7), C 11/11 [0,715; 1], q 0/11, yanlış şık 0/44; az-örnekler dahil 85 sorudan ölçülen 20, C 18/20, q 0/20, yanlış şık 0/80 (UNKNOWN 8). Güncel istemle önbellek tekrarı (`llm_cache/`, `replay`): 43/43 koşmadı (kayıtlar eski istemle). Kuru koşu metrik kodunu ve paydaları sınar; gerçek sorudaki okuma sadakatini ölçmez.
     5. *Maliyet.* Ölçülmedi; kalibrasyon ölçer. Üst sınır: aşama 2'de bütün hat (soru başına çıkarım ve iki hakem, öğe başına L4, L5, yol b) 44 soruda kayıt toplamı 13,96 $, soru başına ≈ 0,32 $ (§98.2); P1 yalnız çıkarım ve hakemleri koşar. Çıkarıcının sistem istemi ≈ 43 000 karakter (≈ 12 000 token, Opus 5.5'te önbelleksiz ≈ 0,05 $ girdi); çıktı ve düşünme payı bilinmiyor.
     6. *Bilinen sınırlar.* q alt sınır. Şekilli sorular varsayılan olarak açıklamasız gider (`--with-figure-description` ayrı yapılandırma, ayrı kalibrasyon). `anthropic_only` profilinde ikinci çıkarımı `anthropic_b` yaparsa hakemlerden biri kendi çıkarımını hakemler. 160 soruda 0 yanlış onay en iyi durumda ≈ %2,3 üst sınır verir. Testler `tests/test_p1.py` (41; ağsız, betikli istemciler): şema ve denetleyicinin her reddi, anahtarın hat girdisine hiç girmemesi, Clopper–Pearson kapalı biçimleri, C/q/yanlış onay paydaları, alt defterin iş parçacığına özel oluşu, uçtan uca beş şık, öğe başı maliyet, kalibrasyonsuz/yapılandırması farklı/sınırı aşan koşunun durması, API hatası, ret, kredi hatası (öncesi ödenen çağrı öğede), önbellek kaçağı, ikinci çıkarımın fiyatı ve çelişkisi, B hatasında A'nın ölçülü kalması, depo içi önbellek reddi. Tam takım (`-n 4`, Lean'siz bulut kabı): 6418 geçti, 101 atlandı, 0 hata.
+103. **İnceleme düzeltmeleri: P2 argüman okuması ve Lean model ispatı ekranı (11 Aralık 2026; dal `claude/mathverify-v20a-ve-f3f4`, taban `e132f67`; uygulama Opus 5.5). Commit'lenmedi.** Her koşul, bugünkü çıktıyı değil değişmezi sınayan testle kapandı (`tests/test_review_103.py`, `tests/test_lean_proof_screen.py`); yeni testlerin davranış sondaları `e132f67`'de başarısız (elle denendi).
+    1. *A1 (yüksek): arg kuralında bayrak düşüyordu.* `(1 - I)**10 = -32*I` (karmaşık) için esas argüman adımlarına `note "1 + 1 = 3"` ya da `eq "qq + 1 = 5"` eklenince CORRECT; aynı ekleme tek başına UNKNOWN. Neden: adım katmanının başarısız dönüşü yalnız `step_refuted` taşıyordu, `_convention_steps_unknown`, `_incorrect_in_both`, birim kuralı ve `_certify_once` katmanı çıplak bayraklarla yeniden kuruyordu. Şimdi başarısız dönüş adımın kendi bayraklarını da taşır ve her yeniden kurma `verifier.withdrawn`'dan geçer (yalnız `step_refuted` düşer). Testler: iki sonda (bayrak görünür, karar CORRECT değil), `test_no_layer_rebuild_drops_flags` (AST: `src` altında `unknown(x.layer, …)`, `LayerResult(x.layer, …)`, `.flags`'tan kurulmamış `replace(…, flags=…)` yalnız `withdrawn` içinde; ekilmiş örneği görüyor).
+    2. *A2 (yüksek): `run_steps=False` sessizce `answer_only` veriyordu.* Adım katmanı yokken `answer_only` yalnız doğrulayıcının olumlu sözüyle: çözüm hiç iddia yazmıyorsa yeni not bayrağı `no_written_claim` (`_NOTE_FLAGS`, ağırlığı yok, karar değiştirmez); yoksa `steps_not_run` ve `partly_read`. `steps_not_run` hiçbir zaman başka bir durumla birlikte çıkmaz. Bayrağı taşımayan bir çağıran (eski kayıt, kendi `fuse_layers` çağrısı) `partly_read` alır: kapalı başarısız.
+    3. *A3 (orta): hesaplar kapalı küme.* `Account(str, Enum)` (11 değer, `ACCOUNTS` ondan türer); `argument_status` her hesabın etkisini tablodan okur (`_ACCOUNT_EFFECT`; tablo hesaplarla örtüşmezse içe aktarma hata verir); tanınmayan hesap `claim_undecided`; `coverage` yoksa, girdiler liste değilse ya da sayısı `n_total`'dan farklıysa `steps_not_run`/`partly_read`. Test: 11 hesap + `BOGUS` + `None` tablosu ve kapsama eksikliğinin dört biçimi.
+    4. *A4 (orta): yan iddia okuyucuları için AST bekçisi.* Okuyucuları modül düzeyine taşımak yerine bekçi testi seçildi: 16 kapanış `check_steps`'in gövdesinde bir düzine ortak değişkeni paylaşıyor, taşımak bu turda gerileme riski taşırdı; bekçi uzlaşmayı denetlenen değişmeze çeviriyor. Bekçi `read_aside` ve `unread_conflicting_bindings`'ten çağrıyla ulaşılan her kapanışı okur. Okuyucunun yazabileceği ortak durum yalnız `step_flags`, `read_claims`, `aside_bindings`, `aside_spent`, `started`; gerisi (öncüller, `defs`, `case_claims`, `verified`, `choices`, sayaçlar, `per_step`; yeni bir değişken de) korunur. Yasak: korunan ada `nonlocal`, öğe ya da öznitelik ataması, `del`, değiştirici yöntem çağrısı, korunan adın takma adı (atama ya da `for`) üzerinden yazma. Bekçi kendini sınıyor: sekiz ekilmiş yazma ve okuyucunun çağırdığı yardımcıya taşınmış bir yazma yakalanıyor. Sınır: çağrılan modül fonksiyonlarının argümanlarını değiştirmediğini okumaz.
+    5. *A5 (düşük): belge ve kayıt.* Kodda kabul kapısı yok; §101.8 (a)'ya düzeltme notu. `solution_verdict`'i okuyan kod yalnız `harness/metrics.py`'nin çözüm düzeyi anahtarları; `run_eval`, `run_f3`, `argument_fuzz` onu kayda yazar, `p1_metrics` yalnız `argument`'ı; yanlış onay sayıları (`run_solver`, `run_p1`, `run_stage`) `verdict` okur. `types.py` belge dizeleri buna göre düzeltildi. `run_solver` kayıtları artık `argument`, `argument_gaps`, `solution_verdict` taşıyor (`cross_family.solve_with_family`; temizleyicinin indirdiği adım `verify`'a görünmediği için `steps_downgraded` boşluğuyla `partly_read`, `pipeline` gibi). `run_stage` kayıtları `run_p1`'den gelir; o dosyalar paralel değiştirildiği için dokunulmadı. HANDOFF §2 güncellendi.
+    6. *A6 (düşük): `harness.metrics.solution_verdict` kapalı başarısız.* CORRECT yalnız `verdict` CORRECT, `argument` izinli üç durumdan biri ve saklanan `solution_verdict` CORRECT iken; `verdict` UNKNOWN yanında saklı CORRECT artık UNKNOWN. Test: 4 × 9 × 4 tablo.
+    7. *M1: hatırlatmanın okunması konuma bağlıydı.* ayt-lim-006 `x > 0`, ayt-lim-004 `x > 3`, ayt-lim-001 `x != 3`, `x < 3`, `x > 0`, `x**2 != 4`: başta RESTRICT ve CORRECT, sonda ASIDE_REFUTED ve UNKNOWN. İki neden, iki düzeltme. (a) Okuma sırası: önce `eq` okuması deneniyordu; artık önce `read_reminder`, `eq` okuması yalnız hatırlatma değilse. (b) Karşı örnek öncüllerin gerçel olmadığı noktadaydı (`x*log(x) = log(x)/(1/x)`, x = -1'de karmaşık eşitlik olarak "tutuyor"); artık üç çürütme yolunda (öncül kümesi, sonlu örnek, örnekleme) gerçel tanım kümeli değişkende her öncül tarafı o noktada gerçel olmalı (`_real_instance`), yoksa nokta örnek sayılmaz. Testler: altı durum başta ve sonda aynı (RESTRICT, CORRECT); yanlış hatırlatma (tyt-prob-001 `a > 17`, `a < 0`, `a != 16`) iki konumda da çürüyor. Kapanmayan: limit değişkeninde kısıt olmayan hatırlatma (ayt-lim-001 `x > 5`) başta okunmamış (karar CORRECT), sonda çürümüş (UNKNOWN); ikisinde de `solution_verdict` UNKNOWN. Neden: sembolü bağlayan adımlar hatırlatmadan sonra geliyor.
+    8. *M2: `conclude ad = değer` tanım değildir.* Cevabı yeniden yazıyorsa `states_the_answer`, yazmıyorsa okunmamış (`conclusion_is_not_the_answer`; sayısal cevapla çelişiyorsa `conclusion_contradicts_the_answer`). ayt-tur-004 `turev = x/(x**2 + 1)`, ayt-int-001 `F = x*log(x) + x`, ayt-lim-001 `L = x + 2`, ayt-ana-002 `d = 7°` DEF ve `solution_verdict` CORRECT idi, şimdi UNKNOWN; doğru sonuç cümleleri (`turev = 2*x/(x**2 + 1)`, `L = 4`, `d = 5`) `states_the_answer` kalıyor. §101.9'a düzeltme notu.
+    9. *M3: bir ada iki değer.* ayt-lim-001'de `note L = 25` ve `conclude L = 4` CORRECT idi. Kural: yan iddiaların aynı değersiz ada bağladığı değerler ve adın tanımı (varsa) eşit değilse (metin ya da `equivalent_to`) o adın bütün yan bağlamaları `undecided` (`conflicting_bindings_of_a_name`). İki sıra da sınandı; aynı değer çatışma değil, tek `note L = 25` DEF kalıyor.
+    10. *M4: derece işareti.* Yalnız tek bir sayının sonundaki işaret silinir; tyt-geo-002 `m = 7°*10°` `states_the_answer` idi, şimdi okunmuyor; `m = 70°` yine `states_the_answer`. §101.9'a düzeltme notu.
+    11. *M5 (orta): Lean model ispatı ekranı (`formal/prove.py`).* Noktalı adın parçası olsa da her yerde yasak 20 sözcük (`sorry`, `sorryAx`, `admit`, `native_decide`, `ofReduceBool`, `by_elab`, `run_tac`, …); anahtar sözcükler (38; `stop`, `plausible`, `slim_check`, `where`, `termination_by`, `decreasing_by` eklendi) yalnız noktalı adın parçası değilken, böylece `simp [Nat.def]`, `h.partial`, `Function.Injective.section`, `simp [h.macro]` artık reddedilmiyor; `native\s*:=` yasak. `open` yalnız `open [scoped] AD… in` biçiminde ve her ad 29 adlık listedeki bir ad alanından (Real, Nat, Finset, Classical, …), satır sonları ne olursa olsun; `Lean`, `Std`, `Qq`, `Mathlib.Tactic`, `hiding`, `(…)`, `in`'siz `open` reddedilir. Komut sözcükleri (44: `universe`, `variable`, `local`, `end`, `alias`, `export`, `unseal`, `noncomputable`, …) ve her `#sözcük` bir ifadenin başında (satır, `;`, `·`, `in` sonrası, girintili de) yasak; `@[` yasak. Biçim karakteri (Cf: sıfır genişlikli boşluk sözcüğü bölüyordu), sekme, tek başına CR, düz olmayan boşluk yasak. İlk satırdan az girintili satır taktik bloğunu bitirir: yasak. Test sayısı 28 → 396 (her yasak sözcük tek başına, alt çizgili ve noktalı; her komut sözcüğü × 5 konum; her izinli ad alanı × 3 biçim). Bu ortamda Lean yok: geçen ispatların derlendiği ve reddedilenlerin Lean'de gerçekten tehlikeli olduğu REPL'de doğrulanmadı.
+    12. *Ölçüm (API'siz).* Evalset 280 (el IR'ı): karar C151/U4/I125, CORRECT'te `argument` 106/28/14/3, `solution_verdict` CORRECT 137: değişim 0; 12 `answer_only` öğede not bayrağı `no_written_claim` eklendi. K4 278: karar değişimi 0 (C274/I4); `solution_verdict` CORRECT 196 → **193** (düşen 3: uni-la-003/008/014, özvektörde `case x=1` sonra `conclude y=1`: M2 gereği okunmuyor, bileşen okuması yok; yükselen 0); tyt-say-004/009/012/016 (INCORRECT) adım katmanı bayrağına `unchecked_claim_refuted` eklendi (A1; karar aynı). `fark.py` 558 (`e132f67`'ye karşı): karar, ilk kötü adım, adım durumu, K4 etiketi değişimi 0; bilgi satırında bayrak 16, katman bayrağı 4. Hata enjeksiyonu (`argument_fuzz`, 150 öğe, 2503 varyant, iki tarafta koşuldu): varyant düzeyinde `verdict`, `argument`, `solution_verdict` farkı 0; b ve u sınıfları `solution_verdict` altında 0 kabul. Tam takım (`pytest tests -n 4`, bulut, 4 vCPU): 6963 geçti, 101 atlandı, 1 düştü (`test_check_gates`: yeni test dosyasında kullanılmayan iki içe aktarma; düzeltildi, `test_check_gates.py` ve `test_review_103.py` yeniden koşuldu, 183/183). Yeni testler: `test_review_103.py` 177, `test_lean_proof_screen.py` 396.
+
+## §104 — P1 gerçek soru ölçümü: inceleme kurulunun koşulları (e132f67'ye koşullu onay)
+
+Bağımsız kurul P1 paketini (§102) e132f67'de koşullu onayladı. Koşu başka bir makinede, gerçek parayla ve kesin bir
+tavanla yapılacak: toplam $37, harcanan $6,91, bu ölçüme onaylanan ≈ $16. Aşağıdaki değişiklikler koşulları kapatır.
+Kod `harness/run_p1.py`, `harness/p1_items.py`, `harness/p1_metrics.py`; belge `docs/GERCEK_SORU_OLCUMU.md` §1, §2, §4, §5,
+§8; testler `tests/test_p1.py` (41 → 80 test).
+
+### 104.1 C1 (yüksek): harcama tavanı aşımı
+
+Eski koruma, süreç defterini yalnız bir öğe bittikten sonra ana iş parçacığında okuyordu: dört işçi aynı anda tavanın
+altındayken başlayıp her biri bir öğe boyu harcayabiliyordu. Şimdi üç kat koruma var:
+
+1. **Çağrı başına sınır** (`SpendGuard`, `GuardedClient`). Koşunun çağırdığı her ailenin istemcisi sarılır. Her
+   çağrıdan önce sınırı (`call_bound_usd`) ayrılır: girdi metinlerinin UTF-8 bayt sayısı + 1024 token, hepsi önbellek
+   yazım fiyatıyla (1,25×), artı `max_tokens` çıktı, istenen model ile sunucu tarafı yedek hedeflerinin (claude-opus-5,
+   claude-opus-4-8) en pahalısının fiyatıyla; Anthropic isteği `fallbacks: "default"` taşıdığı için iki deneme. Çağrı
+   ancak harcanan + uçuştaki sınırlar + bu sınır ≤ tavan ise yapılır. Bugünkü değerler: çıkarıcı ≈ $1,60, Opus hakemi
+   ≈ $0,28, Fable hakemi ≈ $0,44. `llm_cache/`'deki 114 Anthropic kaydının hepsinde bayt + 1024, girdi token'ının en az
+   iki katıdır; hiçbir kayıt `max_tokens`'ı aşmaz.
+2. **Öğe kabulü.** Yeni öğe ancak harcanan + uçuştaki sınırlar + 2 × işçi × en pahalı öğe ≤ tavan ise başlar.
+3. **Harcama dosyası** (koşular arası). Depo dışında, önbelleğin yanında JSONL. Her koşu kilidi alır, toplamı okur, her
+   çağrı için ayırma ve kapanış satırı ekler (fsync). Toplam = kapanan ücretler + kapanmamış ayırmalar. Okunamayan
+   satırda koşu başlamaz. Koşunun tavanı min(`--max-cost`, `--budget-total` − dosyadaki toplam); `--budget-total` ücretli
+   koşuda zorunludur.
+
+Defterin göremediği fatura da sayılır. Yanıt yedek modelden geldiyse görünmeyen ilk deneme sınırıyla sayılır. Çağrı hata
+verdi ve deftere bir şey yazılmadıysa (akış kesilmesi gibi) sınırı harcanmış sayılır. Faturalanmadığı bilinen hatalar
+bunun dışındadır: hız sınırı, yetki, kredi, 4xx.
+
+**Kanıtlanan sınır.** T = kapanan ücretler + uçuştaki sınırlar olsun.
+- Ayırma T'yi ancak T + b ≤ tavan iken artırır. Kapanış T'yi c − b kadar değiştirir.
+- Uçuştaki bir çağrının deftere yazılan ücreti, ayrılmış sınırını geçmez. Bu yüzden defter her an ≤ T ≤ tavan olur,
+  yeter ki her ücret kendi sınırının altında kalsın (c ≤ b).
+- Bir ücret sınırını aşarsa ihlal kaydedilir ve yeni çağrı başlamaz. Her işçi çağrılarını sırayla yapar, yani o anda
+  uçuşta en çok işçi sayısı kadar çağrı vardır. Bu yüzden **aşım ≤ işçi × en büyük (c − b)**.
+- Aynısı `--budget-total` için de geçerlidir.
+
+Testler bunu sahte istemcilerle 1, 4 ve 8 işçide sınar:
+- ücret = sınır: zirve defter ≤ tavan;
+- ücret = 2 × sınır: aşım ≤ işçi × en büyük sınır, ihlal sayısı ≤ işçi.
+
+Uçtan uca dört işçili bir koşu tavanın ortasında durur; defter de dosya da tavanın altında kalır.
+
+**Açık bulgu (bu paketin dışında).** `llm/anthropic_client.py` yedek denemelerde `usage.iterations`'ı okumaz; defter
+yalnız son denemeyi görür. Koruma bunu yukarıdaki gibi kapatır, ama defterin kendisi düzeltilmeli. Defter önbellek
+okumasını 0,1× ile sayar; API Opus 5.5'te 0,05×, Fable 5.2'de 0,025× alır. Defter bu yüzden faturadan küçük olmaz.
+
+### 104.2 C2 (yüksek): katmanlı sıra
+
+`--limit` dosya adı sırasının ilk N'ini alıyordu. Bu seçenek kaldırıldı; verilirse koşu durur.
+
+Sorular artık **sınav yılı × sınav × şekil** katmanlarına göre tohumlu bir sırayla koşulur:
+- Her adımda payının en gerisinde kalan katman sıradaki soruyu verir.
+- Sıranın her önekinde her katman k × payının ±1 içindedir. Bu, 40 soruluk bir kümede her önek için test edilir.
+- `--sample N` bu sıranın önekidir. Tavanda kesilen koşu da öyledir.
+
+Rapor her katman için klasördeki, planlanan, ölçülen, ölçüm dışı ve koşmayan soru sayısını yazar. Kesilen koşunun
+başlığı, koşulanların katmanlı bir alt örneklem olduğunu söyler.
+
+### 104.3 C3 (orta): kalibrasyon
+
+- Kalibrasyon her zaman tek işçiyle koşar (`--workers` ne verilirse verilsin).
+- Ayrı bir önbellek ısıtma çağrısı yapılmaz: yapılandırılmış çıktıyla `max_tokens: 0` kabul edilmez. Onun yerine yazım
+  primi yanıtların `cache_creation_input_tokens`'ından ölçülür ve öğe başı maliyetten çıkarılır. Öngörü bu primi işçi
+  başına bir kez ekler.
+- Kalibrasyon klasörün parmak izini (soru dosyalarının SHA-256'sı) yapılandırmasına yazar. Başka ya da düzenlenmiş bir
+  klasörde kalibrasyon kabul edilmez.
+- **Geçerli** kalibrasyonun koşulları: ölçülen = denenen = planlanan; API hatası yok; ihlal yok; taze harcama > 0; tek
+  işçi. Tek bir API hatası kalibrasyonu durdurur. Bütün hakemlerin 429 verdiği senaryo testtedir.
+- Geçersiz kalibrasyonla ölçüm koşusu başlamaz.
+- Öngörü = öğe başı × n × 1,5 + işçi × yazım primi. Kabul payı = 2 × işçi × en pahalı öğe + işçi × en büyük çağrı
+  sınırı. İkisinin toplamı tavana sığmazsa koşu başlamaz.
+- `--sample auto` sığan en büyük n'i seçer (en az 30).
+- Ölçüm koşusunda en az 3 öğe ve denenenlerin en az %20'si API hatasıyla biterse koşu durur ve **geçersiz** işaretlenir.
+
+### 104.4 C4 (orta): altyapı hataları
+
+Şıklar `sandbox.pool.failures()` içinde doğrulanır. Bir şık UNKNOWN kaldıysa ve şu altyapı bayraklarından birini
+taşıyorsa (kendi bayraklarında, katman bayraklarında ya da sandbox hata kaydında), soru `verifier_infrastructure`
+nedeniyle ölçüm dışı kalır:
+- `sandbox_unavailable`;
+- `cas_timeout`;
+- `cas_worker_died`;
+- `layer_exception`.
+
+Rapor bunların sayısını, bayraklarını ve "sayılsalardı C" değerini verir. Anahtar şık UNKNOWN kaldığında şıkkın
+bayrakları soru sayısıyla dökülür; çıkarımın not bayrakları (`ir_*`, `roundtrip_*`) bu dökümün dışındadır. Sentetik
+kuru koşuda (el IR'ı, 85 soru) altyapı yüzünden dışarıda kalan soru 0'dır. Anahtarı UNKNOWN kalan 3 sorunun her birinde
+`answer_from_option_letter`, `answer_level_only`, `option_claim_undecided` ve `parse_error` bayrakları vardır.
+
+### 104.5 C5 (düşük): anahtar dosyası
+
+Anahtarlar ayrı bir dosyadadır (kimlik → harf, depo dışında, `--keys`). Koşucu bu dosyayı soru dosyalarıyla yalnız
+kendi içinde birleştirir. Şunlar hatadır: soru dosyasında `answer_key` alanı, anahtar dosyasında eksik kimlik, A–E
+dışında bir değer, depo içinde bir anahtar dosyası.
+
+Anahtara benzeyen metin taraması NFKC'de ve Türkçe İ/ı katlanmış metinde yapılır. İnceleyicinin kaçan örneklerinin
+hepsi artık hatadır: "Cevap: 16", "CEVAP ANAHTARI: C", sonda "(C)", şıkta `16 *` ve `16 (cevap)`. Şunlar hata sayılmaz:
+- küçük harfler (değişkendir: "f(a) + f(c)");
+- "cevabı kaçtır?";
+- sayma sorularındaki "anahtar".
+
+Tarama sentetik setin 85 sorusunda yanlış alarm vermez.
+
+### 104.6 C6, C7 (düşük)
+
+- `--out` depo içindeyse ve git `<etiket>_results.json` ya da `_calibration.json`'u izleyecekse (ör. `reports/p1/`)
+  koşu başlamaz. git yanıt veremezse de başlamaz.
+- `clopper_pearson` hassasiyeti `mp.workdps(30)` ile yerel tutar; süreçteki `mp.dps` değişmez.
+
+### 104.7 Tek sağlayıcı
+
+§102'deki "iki aileli" ifadesi bu ölçüm için doğru değildi. `anthropic_only` profilinde:
+- çıkarıcı ve birinci hakem aynı modeldir (Opus 5.5);
+- tek bağımsız hakem Fable 5.2'dir, o da aynı şirketin modelidir.
+
+Sonuçlar yalnız bu yapılandırma için geçerlidir. Belge §1 ve §8 bunu söyler, raporun başlığı da yazar.
+
+### 104.8 Maliyet: §102.5'in düzeltmesi
+
+§102.5'teki "≈ 43 000 karakter (≈ 12 000 token)" yanlıştı. Doğrusu: çıkarıcının sistem istemi 42 972 karakter ve
+≈ 23 200 token. Dayanağı:
+- `llm_cache/`'deki 26 `ir_extract` kaydında girdi medyanı 23 523 token, en çok 24 264 (≈ 1,84 karakter/token).
+- Çıktı medyanı 421, p90 563 token.
+- Opus hakemi: girdi 1 166, çıktı 301 token.
+- Tur ortalaması ≈ 1,19 (arşivlenmiş F3 koşusu: 57 / 7 / 3).
+
+Fiyatlar 3 Kasım 2026 tarihli: Opus 5.5 $4 / $20, Fable 5.2 $8 / $40, önbellek okuma $0,20.
+
+| Senaryo | Soru başına, ılık önbellek |
+|---|---|
+| düşük | ≈ $0,046 |
+| orta | ≈ $0,055 (fatura), $0,061 (defter) |
+| önbellek tutmazsa | ≈ $0,16 |
+| yüksek (1,5 tur, Opus 5.5 effort `max`'ta 3 000 çıktı token'ı, Fable 1 500) | ≈ $0,22 |
+
+Her işçinin ilk önbellek yazımı ≈ $0,11'dir. 160 soru ortada ≈ $9,7, önbelleksiz ≈ $26, yüksekte ≈ $36 tutar (defter).
+İnceleyicinin ≈ $0,11 tahmini önbelleksiz senaryoya denk düşer. Eski kayıtlar Opus 5'indi; Opus 5.5'in düşünme payı
+ölçülmedi. Asıl sayı kalibrasyondur: öğe başı maliyeti ve önbelleğin tutup tutmadığını (okunan token) o yazar.
+
+### 104.9 Varsayılan plan
+
+`--budget-total 16` kalibrasyonu da kapsar.
+
+1. Kalibrasyon: 5 soru, tek işçi, `--max-cost 4`. Maliyeti ortada ≈ $0,4, yüksekte ≈ $1,2.
+2. Geçerliyse ölçüm koşusu: `--sample auto --workers 1 --max-cost 16 --budget-total 16 --resume-cache`.
+   - Bütün küme sığıyorsa bütün küme koşulur, sığmıyorsa sığan en büyük katmanlı örneklem.
+   - Tek işçiyle ortada ≈ 148, önbelleksiz ≈ 52, yüksekte ≈ 36 soru sığar.
+   - 30'dan azı sığarsa koşu başlamaz ve karar sahibine kalır.
+
+İki işçi duvar saatini yarıya indirir ama kabul payı büyüdüğü için ≈ 20 soru az sığar.
+
+Modeller değişmez (Opus 5.5 çıkarıcı ve birinci hakem, Fable 5.2 ikinci hakem). İkinci hakemi Sonnet 5.5'e indirmek
+maliyeti azaltır ama ölçülen yapılandırmayı ve hakemin gücünü değiştirir.
+
+### 104.10 Doğrulama
+
+- Sentetik kuru koşu (`--extraction hand --include-exemplars`, 85 soru) değişmedi:
+  - C = 82/85 = 0,965 [0,900, 0,993];
+  - q = 0/85;
+  - yanlış şık CORRECT 0/340 (INCORRECT 328, UNKNOWN 12);
+  - soru düzeyinde 0/85.
+- Yeni olan yalnız katman tablosudur (sentetik sette yıl yok: "- AYT/TYT/UNI şekilsiz").
+- `tests/test_p1.py`: 80 test geçti.
+- Tam takım (`-n 4`): 6 456 test geçti, 101 test atlandı. Tek başarısızlık pyflakes kapısıydı: `run_p1.py`'de
+  kullanılmayan bir import. Düzeltildi, kapı yeniden geçti.
+- İnceleyicinin saldırı senaryoları testtir:
+  - 1, 4 ve 8 işçide tavan aşımı;
+  - `--limit`'in önek alması;
+  - bütün hakemlerin 429 verdiği kalibrasyon;
+  - kaçan beş anahtar kalıbı;
+  - `reports/p1/` çıktısı;
+  - `mp.dps` sızıntısı;
+  - sandbox düşmesi, CAS zaman aşımı ve katman istisnası.

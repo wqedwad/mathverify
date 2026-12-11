@@ -12,13 +12,14 @@ LayerVerdict = Literal["pass", "fail", "unknown"]
 class ArgumentStatus(str, Enum):
     """What was read of the written argument (P2, DECISIONS §101): a second axis next to `verdict`, which keeps its
     meaning (DECISIONS §2: the answer is certified and no step was refuted). Mutually exclusive, and exhaustive for a
-    CORRECT verdict. A closed enum because branching code reads it (the acceptance gate, the solution-level metrics,
-    the reports). Never sent back to a solver (design D1): it tells whether a written value equals the certified
-    answer."""
+    CORRECT verdict. A closed enum because code reads it: `solution_verdict` below and the harness's solution-level
+    metrics (`harness/metrics.py`); the run records and reports (`run_eval`, `run_f3`, `run_solver`, `argument_fuzz`,
+    `p1_metrics`) only write it. No acceptance gate reads it (none exists; DECISIONS §103 corrects §101.8). Never
+    sent back to a solver (design D1): it tells whether a written value equals the certified answer."""
     REACHES_ANSWER = "reaches_answer"     # every claim read and verified, one of them states the claimed answer
     CLAIMS_VERIFIED = "claims_verified"   # every claim read and verified, none states the answer
     PARTLY_READ = "partly_read"           # at least one claim unread or undecided
-    ANSWER_ONLY = "answer_only"           # no machine-readable claim (no steps, prose only, steps not run)
+    ANSWER_ONLY = "answer_only"           # no machine-readable claim written (no steps, prose only)
     REFUTED = "refuted"                   # a step was refuted (verdict INCORRECT)
 
 
@@ -31,7 +32,7 @@ class ArgumentGap(str, Enum):
     STEP_CHECK_TIMED_OUT = "step_check_timed_out"                  # a step's check ran out of its time
     STEPS_DOWNGRADED = "steps_downgraded"                          # path B moved unparseable claims into prose
     NO_CLAIM = "no_claim"                                          # no machine-readable claim was written
-    STEPS_NOT_RUN = "steps_not_run"                                # the step layer did not run (or crashed)
+    STEPS_NOT_RUN = "steps_not_run"                                # claims not read (no layer, a crash, short entries)
     NO_ANCHOR = "no_anchor"                                        # no verified claim states the claimed answer
 
 
@@ -78,7 +79,9 @@ class VerificationResult:
         """The solution-level reading: CORRECT only when the verdict is CORRECT and no machine-readable claim was left
         unread or undecided (argument not `partly_read`); INCORRECT stays; everything else is UNKNOWN. A result with
         no argument status (built outside `verifier.fuse_layers`) is never a solution-level CORRECT (fail-closed).
-        The acceptance gate and the solution-level metrics read this; nothing of it goes back to a solver (D1)."""
+        Read by the harness's solution-level metrics (`harness/metrics.py`, fail-closed against the stored record)
+        and written into the run records and reports; no acceptance gate reads it (DECISIONS §103: `verdict` is
+        still what every pass/fail count reads). Nothing of it goes back to a solver (D1)."""
         if self.verdict == "INCORRECT":
             return "INCORRECT"
         if self.verdict == "CORRECT" and self.argument in _SOLUTION_LEVEL_OK:

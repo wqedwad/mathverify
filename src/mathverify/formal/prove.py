@@ -192,45 +192,119 @@ Rules: Mathlib 4 syntax only (`Real.sqrt`, `Real.log`, `Nat.choose`, `Int.gcd`, 
 # The screen below is a whitelist in spirit: a math proof is a plain tactic block over Mathlib, so
 # everything that is not that is refused before Lean sees it. The axiom audit and the probes still
 # run on what passes; this screen is not the soundness argument, it shrinks what reaches it.
+# Review M5 (DECISIONS §103) tightened it: words that reach `sorryAx` or the evaluator are refused
+# wherever they stand, keywords are refused only as keywords (never as a component of a dotted name:
+# `simp [Nat.def]`, `h.partial`, `Function.Injective.section` are plain lemma names), `open` only
+# for namespaces on a short list, commands at the start of a statement, and every line must stay
+# inside the block (a line less indented than the first one ends it). No Lean runs here: what the
+# screen lets through is still unconfirmed against the REPL (HANDOFF §2).
+# Refused wherever they stand, a dotted name included (`Lean.ofReduceBool`, `exact sorryAx _ false`).
+_ALWAYS_WORDS = (
+    "sorry", "sorryAx", "admit", "native_decide", "axiom", "bv_decide", "ofReduceBool", "ofReduceNat",
+    "trustCompiler", "implemented_by", "skipKernelTC", "addDecl", "addDeclWithoutChecking", "modifyEnv",
+    "setEnv", "by_elab", "run_tac", "run_cmd", "run_elab", "run_meta",
+)
+# Keywords: refused unless they are a component of a dotted name (preceded by `.`).
 _FORBIDDEN_WORDS = (
-    "sorry", "admit", "native_decide", "axiom", "bv_decide", "ofReduceBool", "trustCompiler",
-    "implemented_by", "extern", "unsafe", "opaque", "partial",
-    "run_tac", "run_cmd", "run_elab", "run_meta", "elab", "elab_rules", "macro", "macro_rules",
-    "syntax", "notation", "infix", "infixl", "infixr", "postfix", "attribute", "instance",
-    "import", "initialize", "builtin_initialize", "skipKernelTC", "addDecl",
-    "addDeclWithoutChecking", "modifyEnv", "setEnv",
+    "extern", "unsafe", "opaque", "partial", "elab", "elab_rules", "macro", "macro_rules",
+    "syntax", "notation", "notation3", "infix", "infixl", "infixr", "prefix", "postfix", "attribute",
+    "instance", "import", "initialize", "builtin_initialize",
     "theorem", "lemma", "def", "abbrev", "example", "namespace", "section", "structure", "class",
     "inductive", "mutual",
+    # tactics that close a goal with `sorry` or a testing oracle, not a proof
+    "stop", "plausible", "slim_check",
+    # trailing clauses that attach declarations or termination proofs to the theorem itself
+    "where", "termination_by", "decreasing_by",
 )
-_FORBIDDEN_RE = re.compile(r"\b(" + "|".join(_FORBIDDEN_WORDS) + r")\b")
+# Commands: refused at the start of a statement (a line, or after `;`, `·`, `in`).
+_COMMAND_WORDS = (
+    "alias", "export", "universe", "universes", "variable", "variables", "local", "scoped", "end", "unseal",
+    "seal", "proof_wanted", "noncomputable", "private", "protected", "nonrec", "add_decl_doc", "deriving",
+    "omit", "include", "sudo", "irreducible_def", "mk_iff_of_inductive_prop", "compile_inductive",
+    "compile_def", "library_note", "register_option", "declare_aesop_rule_sets", "add_aesop_rules",
+    "erase_aesop_rules", "simproc", "dsimproc", "simproc_decl", "dsimproc_decl", "assert_not_exists",
+    "assert_not_imported", "register_simp_attr", "initialize_simps_projections", "declare_syntax_cat",
+    "add_tactic_doc", "unif_hint", "binder_predicate", "declare_config_elab", "register_label_attr",
+)
+_ALWAYS_RE = re.compile(r"(?<!\w)(" + "|".join(_ALWAYS_WORDS) + r")(?!\w)")
+_FORBIDDEN_RE = re.compile(r"(?<![\w.])(" + "|".join(_FORBIDDEN_WORDS) + r")(?!\w)")
+_STATEMENT_START = r"(?:^|;|·|(?<![\w.])in(?!\w))[^\S\n]*"
+_COMMAND_RE = re.compile(r"(?m)" + _STATEMENT_START + r"(" + "|".join(_COMMAND_WORDS) + r")(?!\w)")
+_HASH_AT_START_RE = re.compile(r"(?m)" + _STATEMENT_START + r"(#[A-Za-z_]\w*)")
+_ATTRIBUTE_RE = re.compile(r"@\[")
 _META_NS_RE = re.compile(r"\b(Lean|Meta|Elab|IO|System)\.")
-_OPEN_META_RE = re.compile(r"\bopen\b[^\n]*\b(Lean|Meta|Elab|IO|System)\b")
+# `open NS ... in` (or `open scoped NS ... in`), the names split by whitespace or newlines, every one
+# rooted in a namespace of this list; any other `open` (a bare one, `hiding`, `renaming`, `(...)`,
+# a metaprogramming namespace such as Lean, Qq, Mathlib.Tactic) is refused.
+_OPEN_OK = frozenset({
+    "Real", "Nat", "Int", "Rat", "Complex", "Finset", "Set", "BigOperators", "Function", "Polynomial",
+    "Matrix", "Classical", "Topology", "Filter", "NNReal", "ENNReal", "Finsupp", "List", "Multiset",
+    "MeasureTheory", "intervalIntegral", "Pointwise", "ComplexConjugate", "Fin", "ZMod", "EuclideanGeometry",
+    "InnerProductSpace", "Asymptotics", "Metric",
+})
+_OPEN_RE = re.compile(r"(?<![\w.])open(?!\w)")
+_OPEN_FORM_RE = re.compile(r"open\s+(?:scoped\s+)?((?:[A-Za-z_][\w.]*\s+)+?)in(?!\w)")
 # `#s` is Mathlib's notation for Finset.card, so a bare `#` stays allowed; the commands are named.
 _HASH_CMD_RE = re.compile(r"#(eval|exit|print|reduce|check|synth|guard_msgs|guard_expr|guard|help|find|"
                           r"simp|norm_num|conv|lint|where|version|time|count_heartbeats|loogle|"
                           r"leansearch|explode|widget|html)(?![A-Za-z0-9_])")
-_NATIVE_FLAG_RE = re.compile(r"\+\s*native\b")
+_NATIVE_FLAG_RE = re.compile(r"\+\s*native\b|(?<![\w.])native\s*:=")
 _SET_OPTION_RE = re.compile(r"\bset_option\b")
 _SET_OPTION_OK_RE = re.compile(r"\bset_option\s+(maxHeartbeats|maxRecDepth)\s+\d+\s+in\b")
+
+
+def _invisible(proof: str) -> str | None:
+    """The first character the screen does not read as Lean reads it: a format character (a zero-width
+    joiner splits `sorry` for the regexes, not for Lean), a line or paragraph separator, a control
+    character other than a newline (a lone carriage return, a tab, which Lean refuses anyway), a space
+    other than the plain one."""
+    import unicodedata
+    for i, ch in enumerate(proof):
+        if ch == "\n" or ch == " " or (ch == "\r" and proof[i + 1:i + 2] == "\n"):
+            continue
+        if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Zs", "Co", "Cs", "Cn"):
+            return f"U+{ord(ch):04X}"
+    return None
+
+
+def _open_refused(proof: str) -> str | None:
+    for m in _OPEN_RE.finditer(proof):
+        f = _OPEN_FORM_RE.match(proof, m.start())
+        names = f.group(1).split() if f else []
+        if not f or not all(n.split(".")[0] in _OPEN_OK for n in names):
+            shown = f.group(0) if f else proof[m.start():m.start() + 60]
+            return f"opening a namespace off the list `{' '.join(shown.split())}`"
+    return None
 
 
 def screen_model_proof(proof: str) -> tuple[str | None, str | None]:
     """(proof as it will be pasted, None) or (None, reason it is refused).
 
     A proof with a non-blank line at column 0 is indented by two spaces as a whole, so that every
-    line stays inside the tactic block (the relative indentation, which Lean reads, is kept)."""
-    if "\u00ab" in proof or "\u00bb" in proof:                 # «…» quoted names hide keywords
+    line stays inside the tactic block (the relative indentation, which Lean reads, is kept). A line
+    less indented than the first non-blank one would end the block there: refused."""
+    if "«" in proof or "»" in proof:                 # «…» quoted names hide keywords
         return None, "quoted names («…») are not allowed"
-    for rx, what in ((_FORBIDDEN_RE, "forbidden word"), (_META_NS_RE, "metaprogramming namespace"),
-                     (_OPEN_META_RE, "opening a metaprogramming namespace"),
-                     (_HASH_CMD_RE, "a # command"), (_NATIVE_FLAG_RE, "native evaluation")):
+    bad = _invisible(proof)
+    if bad:
+        return None, f"a character the screen cannot read as Lean does ({bad})"
+    for rx, what, g in ((_ALWAYS_RE, "forbidden word", 1), (_FORBIDDEN_RE, "forbidden word", 1),
+                        (_META_NS_RE, "metaprogramming namespace", 0), (_HASH_CMD_RE, "a # command", 0),
+                        (_HASH_AT_START_RE, "a # command", 1), (_COMMAND_RE, "a command", 1),
+                        (_ATTRIBUTE_RE, "an attribute", 0), (_NATIVE_FLAG_RE, "native evaluation", 0)):
         m = rx.search(proof)
         if m:
-            return None, f"{what} `{m.group(0).strip()}`"
+            return None, f"{what} `{' '.join(m.group(g).split())}`"
+    why = _open_refused(proof)
+    if why:
+        return None, why
     n_set = len(_SET_OPTION_RE.findall(proof))
     if n_set and n_set != len(_SET_OPTION_OK_RE.findall(proof)):
         return None, "set_option other than `maxHeartbeats N in` / `maxRecDepth N in`"
     lines = proof.splitlines()
+    indents = [len(ln) - len(ln.lstrip(" ")) for ln in lines if ln.strip()]
+    if indents and min(indents) < indents[0]:
+        return None, "a line less indented than the first one ends the tactic block"
     if any(ln and not ln[0].isspace() for ln in lines):
         proof = "\n".join(("  " + ln) if ln.strip() else ln for ln in lines)
     return proof, None

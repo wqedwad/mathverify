@@ -25,12 +25,14 @@ reddedici, Lean 4 + Mathlib), cevap anahtarı hatta girmez, LLM katmanları kara
 
 ## 2. Durum (3 Kasım 2026; yayın sürümü 25 Kasım; dal 10 Aralık)
 
-**11 Aralık, olumlu kapsam (P2, DECISIONS §101; commit'lenmedi, inceleme bekliyor).** Sonuçta ikinci eksen: `argument`
-(`reaches_answer`, `claims_verified`, `partly_read`, `answer_only`, `refuted`), `argument_gaps` ve türetilmiş `solution_verdict`
+**11 Aralık, olumlu kapsam (P2, DECISIONS §101, §103; `14f782c`, inceleme düzeltmeleri §103 commit'lenmedi).** Sonuçta ikinci eksen:
+`argument` (`reaches_answer`, `claims_verified`, `partly_read`, `answer_only`, `refuted`), `argument_gaps` ve türetilmiş `solution_verdict`
 (`partly_read` ise UNKNOWN). `verdict` 558 çözümde değişmedi; tek karar değişikliği, `note`/`assert`/`conclude`'a yazılmış ve okununca çürüyen iddianın
-`unchecked_claim_refuted` ile UNKNOWN olması. El IR'ıyla 151 CORRECT: 106/28/14/3; çözüm düzeyinde B kapsamı 0,957 → 0,871. Yanlış yan iddia
-828'de 0 kabul (önce 827). **Açık:** gerçek çözücü çıktısında (K4, 278) `solution_verdict` CORRECT 274 → 133; kapının hangi alanı okuyacağı sahibinin
-kararı (§101.8). Hata enjeksiyonu: `python -m harness.argument_fuzz`.
+`unchecked_claim_refuted` ile UNKNOWN olması. El IR'ıyla 151 CORRECT: 106/28/14/3, `solution_verdict` CORRECT 137. Yanlış yan iddia 828'de 0 kabul.
+Gerçek çözücü çıktısında (K4, 278) `verdict` CORRECT 274, `solution_verdict` CORRECT 193 (yan iddia okuması §101.9 ile 133 → 196, inceleme §103
+ile 196 → 193). Kodda kabul kapısı yok: `solution_verdict`'i yalnız `harness/metrics.py`'nin çözüm düzeyi anahtarları okur; yanlış onay sayıları
+(`run_solver`, `run_p1`/`run_stage`) `verdict` okur (§103, §101.8 (a)'nın düzeltmesi). Lean model ispatı ekranı sıkılaştırıldı (§103 M5); Lean'li
+REPL'de doğrulanmadı. Hata enjeksiyonu: `python -m harness.argument_fuzz`.
 
 **10 Aralık dalı (`claude/mathverify-v20a-ve-f3f4`, DECISIONS §95).** V20 (a)'nın beş yanlış onayı ve kilometre taşı panelinin aynı sınıflarda bulduğu
 yenileri kapandı (süreksiz fonksiyonda ekstremum, kuşku sözcükleri, radyan/derece, tanım kümesi öneki, arg); süreklilik listeleri tek modülde
@@ -214,8 +216,9 @@ Verilmiş kararlar: depo bir başvuru için herkese açılır (24 Kasım, §93; 
    onay ve Lean'li `--full` bekler.
 3. **Cevaplandı (10 Aralık, karar A, §95 madde 7):** istem bu turda sembol anlamı vermez. Açık kalan: yanlış onay direnci için hangi çözücü (S2a)?
 4. Lisans MIT (ajanın seçimi, kullanıcı "ekle" dedi; §94): başka lisans istenir mi? CI Lean'siz test takımını koşar; Lean'li CI istenir mi (~10 GB araç)?
-5. Sınırlar: `tyt-prob-018` kuralı F4'ten sonra daraltılsın mı (V1; P2 de onu geçiriyor, §101.7)? Kabul kapısı `verdict` mi `solution_verdict` mi
-   okusun, yan iddianın çürümesi UNKNOWN mı INCORRECT mi (§101.8)? Çözücü sembolü adımları sınır mı, sembol tanımı mı (V2)? Çekimserlik yeter mi (V3)?
+5. Sınırlar: `tyt-prob-018` kuralı F4'ten sonra daraltılsın mı (V1; P2 de onu geçiriyor, §101.7)? Yanlış onay sayıları (`run_p1`, `run_solver`)
+   `solution_verdict`'i de raporlasın mı (§101.8 (a) kararı kodda kapı olmadığı için uygulanmadı, §103)? Çözücü sembolü adımları sınır mı, sembol
+   tanımı mı (V2)? Çekimserlik yeter mi (V3)?
 6. Başka sağlayıcıyla (GPT/Gemini, `set_client_override`) ölçüm istenir mi?
 7. Uygulamanın adı ve ayrıntıları (ne depoda ne şartnamede).
 8. Yayın (§93): yeni deponun adı ve lisansı (madde 4)? Eski özel depo arşiv olarak kalsın mı, silinsin mi (silinirse PR'lar ve etiketler gider)?

@@ -112,6 +112,17 @@ def solve_with_family(question_tr: str, options: dict[str, str] | None, ir: dict
             out["verdict"], out["confidence"], out["flags"] = v.verdict, v.confidence, v.flags
             out["trace"] = v.decision_trace
             out["first_bad_step"] = v.first_bad_step
+            # the argument axis (P2, DECISIONS §101) for the solver records (review A5, §103). The steps this
+            # function downgraded are invisible to `verify`, so a downgrade makes the reading partly_read here,
+            # as `pipeline` does with its `steps_downgraded` gap
+            from ..types import ArgumentGap, ArgumentStatus
+            arg, gaps = v.argument, set(v.argument_gaps)
+            if out["downgraded_steps"] and arg is not ArgumentStatus.REFUTED:
+                arg, gaps = ArgumentStatus.PARTLY_READ, gaps | {ArgumentGap.STEPS_DOWNGRADED.value}
+            out["argument"] = arg.value if arg is not None else None
+            out["argument_gaps"] = sorted(gaps)
+            out["solution_verdict"] = v.solution_verdict if not out["downgraded_steps"] else (
+                "INCORRECT" if v.verdict == "INCORRECT" else "UNKNOWN")
         except Exception as e:  # noqa: BLE001
             out["errors"].append(f"verify: {type(e).__name__}: {str(e)[:120]}")
     out["latency_ms"] = (time.perf_counter() - t0) * 1000
