@@ -52,7 +52,8 @@ def recheck(records, items, repeat: int = 3, verify=None):
     rows = []
     for rec in records:
         ir_x = rec.get("extracted_ir")
-        it = items.get(rec.get("id"))
+        rid = rec.get("id") or (rec.get("labels") or {}).get("id")  # run_f3 records keep it under labels
+        it = items.get(rid)
         if not ir_x or it is None:
             continue
         hand_ir, sol, _ = split_for_verifier(it)
@@ -76,7 +77,7 @@ def recheck(records, items, repeat: int = 3, verify=None):
         old_st = _steps_layer(rec.get("layers") or [])
         now = runs[-1]
         rows.append({
-            "id": rec["id"], "cell": it.get("cell"), "recorded_verdict": rec.get("verdict"),
+            "id": rid, "cell": it.get("cell"), "recorded_verdict": rec.get("verdict"),
             "recorded_flags": sorted(f for f in (rec.get("flags") or []) if f in WATCH),
             "recorded_steps": {"verdict": old_st.get("verdict"), "reason": old_st.get("reason")} if old_st else None,
             "ir_vars": _var_names(ir_x), "hand_vars": _var_names(hand_ir),
@@ -95,7 +96,7 @@ def summary(rows) -> list[str]:
     blocked = [r for r in rows if r["approved_now_blocked"]]
     out.append(f"onaylanmış, şimdi CORRECT'i yasaklayan bayrak: {len(blocked)}")
     for r in blocked:
-        out.append(f"- {r['id']} ({r['cell']}): {r['now']['flags']} {r['now']['unbound_symbols']}")
+        out.append(f"- {r['id']} ({r['cell']}): {r['now']['flags']} {r['now'].get('unbound_symbols', [])}")
     for r in rows:
         if r["repeats"]:
             seen = [x["verdict"] + ("+" + ",".join(x["flags"]) if x["flags"] else "") for x in r["repeats"]]
@@ -103,7 +104,12 @@ def summary(rows) -> list[str]:
             for x in r["repeats"]:
                 for s in x.get("unknown_steps", []):
                     out.append(f"    {s['id']}: {s['reason']}")
-    changed = [r for r in rows if (r["recorded_steps"] or {}).get("verdict") != r["now"]["steps_verdict"]]
+    errors = [r for r in rows if r["now"]["verdict"] == "ERROR"]
+    out.append(f"yeniden denetimi hata veren: {len(errors)}")
+    for r in errors:
+        out.append(f"- {r['id']}: {r['now'].get('error')}")
+    changed = [r for r in rows if r["now"]["verdict"] != "ERROR"
+               and (r["recorded_steps"] or {}).get("verdict") != r["now"].get("steps_verdict")]
     out.append(f"adım katmanı kararı değişen: {len(changed)} {[r['id'] for r in changed][:20]}")
     return out
 
