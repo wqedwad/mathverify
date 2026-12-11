@@ -181,6 +181,61 @@ PROOF_SYSTEM = """You write Lean 4 (Mathlib, recent toolchain) tactic proofs. Yo
 Rules: Mathlib 4 syntax only (`Real.sqrt`, `Real.log`, `Nat.choose`, `Int.gcd`, `omega`, `linarith`, `nlinarith`, `norm_num`, `field_simp`, `ring_nf`, `positivity`, `decide`, `constructor`, `rcases`, `intro`). Never write `sorry`, `admit`, `native_decide`, or an `axiom`. Prefer short robust proofs: for linear arithmetic over ℝ use `linarith` (over ℤ `omega`), for numeric goals `norm_num`, for iff goals `constructor <;> intro h` then close each side. If a hypothesis is named h1, h2, ... use those names. Reply in JSON."""
 
 
+# A model-written proof is pasted after `:= by` as raw text, so the old screen (a regex for
+# sorry/admit/native_decide/axiom) left three ways out of the theorem being checked:
+#   1. a line at column 0 ends the tactic block and starts a new command (`#eval` with IO,
+#      another declaration, `set_option` for the rest of the file);
+#   2. metaprogramming inside the block (`run_tac`, `elab`, `Lean.`/`Meta.`/`Elab.` calls) can
+#      change the environment or the checker's options;
+#   3. native evaluation (`decide +native`, `bv_decide`, `ofReduceBool`) adds axioms that only the
+#      axiom audit would see.
+# The screen below is a whitelist in spirit: a math proof is a plain tactic block over Mathlib, so
+# everything that is not that is refused before Lean sees it. The axiom audit and the probes still
+# run on what passes; this screen is not the soundness argument, it shrinks what reaches it.
+_FORBIDDEN_WORDS = (
+    "sorry", "admit", "native_decide", "axiom", "bv_decide", "ofReduceBool", "trustCompiler",
+    "implemented_by", "extern", "unsafe", "opaque", "partial",
+    "run_tac", "run_cmd", "run_elab", "run_meta", "elab", "elab_rules", "macro", "macro_rules",
+    "syntax", "notation", "infix", "infixl", "infixr", "postfix", "attribute", "instance",
+    "import", "initialize", "builtin_initialize", "skipKernelTC", "addDecl",
+    "addDeclWithoutChecking", "modifyEnv", "setEnv",
+    "theorem", "lemma", "def", "abbrev", "example", "namespace", "section", "structure", "class",
+    "inductive", "mutual",
+)
+_FORBIDDEN_RE = re.compile(r"\b(" + "|".join(_FORBIDDEN_WORDS) + r")\b")
+_META_NS_RE = re.compile(r"\b(Lean|Meta|Elab|IO|System)\.")
+_OPEN_META_RE = re.compile(r"\bopen\b[^\n]*\b(Lean|Meta|Elab|IO|System)\b")
+# `#s` is Mathlib's notation for Finset.card, so a bare `#` stays allowed; the commands are named.
+_HASH_CMD_RE = re.compile(r"#(eval|exit|print|reduce|check|synth|guard_msgs|guard_expr|guard|help|find|"
+                          r"simp|norm_num|conv|lint|where|version|time|count_heartbeats|loogle|"
+                          r"leansearch|explode|widget|html)(?![A-Za-z0-9_])")
+_NATIVE_FLAG_RE = re.compile(r"\+\s*native\b")
+_SET_OPTION_RE = re.compile(r"\bset_option\b")
+_SET_OPTION_OK_RE = re.compile(r"\bset_option\s+(maxHeartbeats|maxRecDepth)\s+\d+\s+in\b")
+
+
+def screen_model_proof(proof: str) -> tuple[str | None, str | None]:
+    """(proof as it will be pasted, None) or (None, reason it is refused).
+
+    A proof with a non-blank line at column 0 is indented by two spaces as a whole, so that every
+    line stays inside the tactic block (the relative indentation, which Lean reads, is kept)."""
+    if "\u00ab" in proof or "\u00bb" in proof:                 # «…» quoted names hide keywords
+        return None, "quoted names («…») are not allowed"
+    for rx, what in ((_FORBIDDEN_RE, "forbidden word"), (_META_NS_RE, "metaprogramming namespace"),
+                     (_OPEN_META_RE, "opening a metaprogramming namespace"),
+                     (_HASH_CMD_RE, "a # command"), (_NATIVE_FLAG_RE, "native evaluation")):
+        m = rx.search(proof)
+        if m:
+            return None, f"{what} `{m.group(0).strip()}`"
+    n_set = len(_SET_OPTION_RE.findall(proof))
+    if n_set and n_set != len(_SET_OPTION_OK_RE.findall(proof)):
+        return None, "set_option other than `maxHeartbeats N in` / `maxRecDepth N in`"
+    lines = proof.splitlines()
+    if any(ln and not ln[0].isspace() for ln in lines):
+        proof = "\n".join(("  " + ln) if ln.strip() else ln for ln in lines)
+    return proof, None
+
+
 def _mk_proof_user(stmt_text: str, previous: str | None, errors: list[str] | None) -> str:
     parts = [f"## Theorem to prove\n```lean\n{stmt_text}\n```"]
     if previous:
@@ -254,11 +309,13 @@ def prove_statement(stmt: LeanStatement, *, solver_family: str | None = None, le
             if not proof:
                 errs = ["no proof returned"]
                 continue
-            if re.search(r"\b(sorry|admit|native_decide|axiom)\b", proof):
+            screened, why = screen_model_proof(proof)
+            if screened is None:
                 out["attempts"].append({"source": "model", "proof": proof[:200], "ok": False,
-                                        "errors": ["contains sorry/admit/native_decide/axiom"]})
-                prev, errs = proof, ["the proof must not contain sorry, admit, native_decide or axiom"]
+                                        "errors": [f"refused before Lean: {why}"]})
+                prev, errs = proof, [f"the proof must be a plain tactic block over Mathlib; refused: {why}"]
                 continue
+            proof = screened
             code = stmt.theorem(proof)
             r = lean.run(code, timeout=tactic_timeout * 2)
             out["attempts"].append({"source": "model", "proof": proof[:300], "ok": r.clean,
