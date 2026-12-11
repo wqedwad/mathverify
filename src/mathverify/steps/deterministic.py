@@ -2006,6 +2006,36 @@ STEP_READING_UNDECIDED = "step_reading_undecided"
 STEP_CHECK_CRASHED = "step_check_crashed"
 STEP_CHECK_TIMED_OUT = "step_check_timed_out"
 
+# A solver's own symbol is skipped without penalty (principle 5) because some step ties it to the problem's symbols
+# (`u = sqrt(x + 4)`): the steps around it are still read. A symbol no step ties to any variable of the IR is not a
+# substitution but another vocabulary for the problem: every step that names it goes unread, and the steps that were
+# read can all be silent, so the answer alone decided CORRECT. Measured (F3 stage 2, DECISIONS §98): tyt-say-016's
+# hand steps name `n`, its extracted IR names the number otherwise, all four steps were skipped and the wrong
+# `3*n = 74` was approved. The solution is never CORRECT with such a symbol.
+STEP_SYMBOLS_UNBOUND = "step_symbols_unbound"
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+
+
+def _unbound_symbols(undeclared: set, ir, solution) -> set:
+    """The undeclared names that no step's claim writes next to a variable of the IR."""
+    if not undeclared:
+        return set()
+    declared = {v.name for v in getattr(ir, "vars", ()) or ()}
+    tied: set = set()
+    for s in solution.steps:
+        ids = set(_IDENT.findall(s.claim or ""))
+        if ids & declared:
+            tied |= ids
+    return set(undeclared) - tied
+
+
+def _undeclared_names(text: str, ns: dict[str, Any]) -> set:
+    from ..normalize.parse import _check_safe, _strip_invisible, preclean
+    try:
+        return {n for n in _check_safe(preclean(_strip_invisible(text)), ns) if n not in ns}
+    except Exception:  # noqa: BLE001 - reported as malformed elsewhere
+        return set()
+
 
 def _check_not_run(status: str, ev, sandbox_failures=()) -> str | None:
     """`STEP_CHECK_CRASHED` or `STEP_CHECK_TIMED_OUT` for a step left unknown because its check did not finish:
@@ -3315,6 +3345,7 @@ def check_steps(ir, solution, ctx: Ctx):
         objects = _task_objects(ir, ctx)
         first_bad = None
         step_flags: set = set()                   # a step's own abstention flags (`STEP_READING_UNDECIDED`)
+        undeclared: set = set()                   # names of the steps skipped as undeclared_symbol
         started = time.monotonic()
         n_ref = n_ver = n_unk = n_skip = n_malformed = 0
         case_claims: dict[str, Any] = {}          # id -> relation assumed in a case branch
@@ -3364,6 +3395,7 @@ def check_steps(ir, solution, ctx: Ctx):
                     # mathematics we simply cannot check: skipped, no penalty (§3 rule 3).
                     entry["status"] = "skipped"
                     entry["reason"] = f"undeclared_symbol: {str(e)[:120]}"
+                    undeclared |= _undeclared_names(st.claim, step_ns)
                     n_skip += 1
                     per_step.append(entry)
                     continue
@@ -3575,6 +3607,10 @@ def check_steps(ir, solution, ctx: Ctx):
                 parsed_cases[st.id] = my_case_ids
         ev_all = {"steps": per_step, "n_refuted": n_ref, "n_verified": n_ver, "n_unknown": n_unk,
                   "n_skipped": n_skip, "n_malformed": n_malformed, "n_total": len(solution.steps)}
+        unbound = _unbound_symbols(undeclared, ctx.ir, solution)
+        if unbound:
+            step_flags.add(STEP_SYMBOLS_UNBOUND)
+            ev_all["unbound_symbols"] = sorted(unbound)
     if n_ref:
         return result(LAYER, "fail", 0.97, True, ev_all, t.ms, primary=False, first_bad_step=first_bad,
                       flags=["step_refuted"])

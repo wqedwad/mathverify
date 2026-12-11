@@ -150,7 +150,7 @@ _BLOCK_POSITIVE_FLAGS = {"ir_incomplete", "ir_inconsistent", "contradiction", "p
                          "options_within_declared_tolerance",
                          # a step whose check crashed decided nothing; its silence is no agreement, as for a crash of
                          # the whole step layer (steps.deterministic.STEP_CHECK_CRASHED, DECISIONS §97)
-                         "step_check_crashed"}
+                         "step_check_crashed", "step_symbols_unbound"}
 # The abstentions of a layer that decided nothing (verdict unknown), in two written kinds (fourth audit CAP-K1, d4i;
 # denetim/2026-10-01/d4/kararlar_fhi.txt). A MEANING or convention abstention (the problem's meaning, a convention,
 # a free parameter) keeps its UNKNOWN when the only CORRECT comes from a layer outside the deterministic ones (Lean,

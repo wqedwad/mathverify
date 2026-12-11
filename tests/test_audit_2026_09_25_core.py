@@ -542,11 +542,12 @@ SEQ = {"task": {"kind": "recurrence_term", "params": {"recurrence": "a(n) = a(n-
 @pytest.mark.parametrize("claim,verdict", [
     ("a(3) = 6", "INCORRECT"), ("a(6) = 44", "INCORRECT"), ("a(1) = 2", "INCORRECT"),
     ("a(3) = 5", "CORRECT"), ("a(6) = a(5) + 2*a(4)", "CORRECT"), ("a(n) = a(n-1) + 2*a(n-2)", "CORRECT"),
-    ("u = 5", "CORRECT"),
+    ("u = 5", "UNKNOWN"),        # the solver's own symbol, tied to nothing: unread, not approved (DECISIONS §98.4)
 ])
 def test_a_step_naming_a_term_of_the_task_sequence_is_checked(claim, verdict):
     """`a(3) = 6` (true 5) was skipped as an undeclared name and the solution was CORRECT. A
-    symbolic index and the solver's own symbol are still skipped (principle 5)."""
+    symbolic index and the solver's own symbol are still skipped (principle 5); a symbol no step ties
+    to the task forbids CORRECT (`step_symbols_unbound`, DECISIONS §98.4)."""
     steps = [{"id": "s1", "kind": "eq", "claim": claim}]
     r = verify(SEQ, {"claimed_answer": {"kind": "value", "payload": "43"}, "steps": steps})
     assert r.verdict == verdict
@@ -584,7 +585,7 @@ def test_the_in_set_step_form_survives_invisible_and_display_wrappers(wrap):
 @pytest.mark.parametrize("claim,verdict", [
     ("Sum(k, (k, 1, 4)) = 11", "INCORRECT"), ("Sum(k, (k, 1, 4)) = 10", "CORRECT"),
     ("Product(k, (k, 1, 4)) = 25", "INCORRECT"), ("Product(k, (k, 1, 4)) = 24", "CORRECT"),
-    ("m + 1 = 11", "CORRECT"),                                   # a free undeclared name: still skipped
+    ("m + 1 = 11", "UNKNOWN"),                                   # a free name tied to nothing: unread (§98.4)
 ])
 def test_a_bound_variable_is_not_an_undeclared_name(claim, verdict):
     """`Sum(k, (k, 1, 4)) = 11` was skipped as naming an undeclared `k` (a bound index), so the

@@ -44,8 +44,9 @@ def test_real_misses_are_classified_from_the_step_layer():
              for i in ("tyt-den-003", "tyt-den-007")]
     out = step_perturbations(items)
     got = {m["id"]: (m["reason"], m["detail"], m["accepted"]) for m in out["missed_breaks"]}
-    assert got == {"tyt-den-003": ("premises_have_no_solution", "", True),
-                   "tyt-den-007": ("undeclared_symbol", "u", True)}
+    # tyt-den-007's broken step named `u`, which no step ties to the task: since DECISIONS §98.4 its
+    # solution is UNKNOWN (`step_symbols_unbound`), so the break is no longer a miss.
+    assert got == {"tyt-den-003": ("premises_have_no_solution", "", True)}
 
 
 # ------------------------------------------------------------------ a difference proved at a point

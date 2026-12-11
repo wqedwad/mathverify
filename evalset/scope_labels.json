@@ -2,7 +2,7 @@
  "rule": "harness/scope_labels.py docstring (plan §2.6, panel F2)",
  "items": 139,
  "questions": 44,
- "in_scope": 139,
+ "in_scope": 129,
  "d_items": 22,
  "d_step_refuted": 22,
  "labels": {
@@ -168,8 +168,8 @@
   },
   "ayt-lim-005": {
    "cell": "A",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled"
+   "in_scope": false,
+   "reason": "hand IR: ayt-lim-008:UNKNOWN"
   },
   "ayt-lim-007": {
    "cell": "B",
@@ -178,8 +178,8 @@
   },
   "ayt-lim-008": {
    "cell": "B",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled"
+   "in_scope": false,
+   "reason": "hand IR: ayt-lim-008:UNKNOWN"
   },
   "ayt-lim-010": {
    "cell": "C",
@@ -188,8 +188,8 @@
   },
   "ayt-lim-011": {
    "cell": "C",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled"
+   "in_scope": false,
+   "reason": "hand IR: ayt-lim-008:UNKNOWN"
   },
   "ayt-lim-012": {
    "cell": "D",
@@ -241,8 +241,8 @@
   },
   "tyt-den-002": {
    "cell": "A",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled"
+   "in_scope": false,
+   "reason": "hand IR: tyt-den-007:UNKNOWN"
   },
   "tyt-den-003": {
    "cell": "A",
@@ -251,13 +251,13 @@
   },
   "tyt-den-007": {
    "cell": "B",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled"
+   "in_scope": false,
+   "reason": "hand IR: tyt-den-007:UNKNOWN"
   },
   "tyt-den-010": {
    "cell": "C",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled"
+   "in_scope": false,
+   "reason": "hand IR: tyt-den-007:UNKNOWN"
   },
   "tyt-den-011": {
    "cell": "C",
@@ -266,8 +266,8 @@
   },
   "tyt-den-013": {
    "cell": "D",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled",
+   "in_scope": false,
+   "reason": "hand IR: tyt-den-007:UNKNOWN",
    "deterministic_step": "step_refuted"
   },
   "tyt-esf-003": {
@@ -658,8 +658,8 @@
   },
   "uni-la-002": {
    "cell": "A",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled"
+   "in_scope": false,
+   "reason": "hand IR: uni-la-002:UNKNOWN"
   },
   "uni-la-003": {
    "cell": "A",
@@ -673,8 +673,8 @@
   },
   "uni-la-007": {
    "cell": "B",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled"
+   "in_scope": false,
+   "reason": "hand IR: uni-la-002:UNKNOWN"
   },
   "uni-la-008": {
    "cell": "B",
@@ -693,8 +693,8 @@
   },
   "uni-la-013": {
    "cell": "C",
-   "in_scope": true,
-   "reason": "hand IR decides every A/B/C item as labelled"
+   "in_scope": false,
+   "reason": "hand IR: uni-la-002:UNKNOWN"
   },
   "uni-la-014": {
    "cell": "C",

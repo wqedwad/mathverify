@@ -48,6 +48,9 @@ hataları aynı dağılımdan değildir, ikisi ayrı raporlanır ve **birleştir
 
 1. **Kod dondurulur**: ölçülen commit'in kimliği raporun başına yazılır; koşu sırasında `src/` değişmez. `check.py --full`
    (Lean'li) o commit'te 24/24.
+   **Düzeltme (11 Aralık 2026, aşama 2).** Sahibinin bilgisayarında Lean çalışmadı (WSL açılmıyor, sanallaştırma kapalı);
+   sahibinin seçimiyle aşama 2 Lean'siz hızlı `check.py` (12/12) ile koşuldu. Ölçülen yol Lean'i kullanmıyor (`use_l7`
+   kapalı). Lean'li `--full` master birleştirmesinden önce şart olarak kalıyor (DECISIONS §98.1).
 2. **Model açıkça seçilir ve fiyat tablosunda bulunur.** `MATHVERIFY_ANTHROPIC_MODEL` boşsa istemci `claude-opus-5` kullanır;
    ücretli bir `run_f3` koşusu artık bu durumda hiç başlamaz (`_preflight`: model adı zorunlu, fiyatı tabloda olmalı, Haiku
    reddedilir, `--max-cost` zorunlu, önbellek dizini koşuya özel, aynı etiketin sonuçlarının üzerine yazılmaz).

@@ -88,6 +88,12 @@ eski** (18 Eylül, 218 öğenin 64'ü). F4 (kritik + meta-doğrulama): kod tamam
    yazıldı (`evalset/scope_labels.json`, 139/139 kapsam içi); denetimi bitmeyen adım artık sonuçta görünüyor (`step_check_crashed`
    CORRECT'i engeller, `step_check_timed_out` not). Sıradaki: sahibinin bilgisayarında aynı commit'te `check.py --full` 24/24, sonra
    `python -m harness.run_stage 2` (16 $). S2b üreteci ve mühürlü küme aşama 4'ten önce açık.
+   **11 Aralık (aşama 2, DECISIONS §98):** Lean'siz hızlı kontrolle koşuldu (sahibinin seçimi; `--full` birleştirmeden önce şart).
+   Defter 5,05 $; 139 öğede soru düzeyinde yanlış onay 1/42 (`tyt-say-016`), 3 UNKNOWN. Kök neden: çıkarılmış IR'da adı
+   olmayan değişkenle yazılmış adımlar okunmadan geçiyordu; `step_symbols_unbound` bayrağı CORRECT'i engelliyor (el IR'ında
+   4 öğe CORRECT → UNKNOWN; kapsam içi 139 → 129). Sıradaki: sahibinin bilgisayarında `git pull --ff-only`, sonra
+   `python -m harness.recheck_extracted` (API'siz) ile kök nedenin ve `tyt-kap-020` çökmesinin gerçek kayıtlarda teyidi;
+   aşama 3 (F4, 10 $) bundan sonra.
 7. **YKS 2025–2026 matematik ölçümü:** birleştirmeden sonra, ayrı sohbette, abonelikle (DECISIONS §87).
 8. **V19'a dokunulmaz** (kullanıcı: "sonra çözeceğiz"). İsteğe bağlı: başka aileden çözücü (K4 e); önyükleyici 250 → 275 s (B1–B2); kapsama işleri (§4.2); eksik
    yedek etiketleri (PR #3, #4, #9, #10, #12–#14 öncesi, §6).
