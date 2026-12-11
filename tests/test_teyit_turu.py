@@ -123,3 +123,19 @@ def test_sister_doubts_and_bare_bounds_are_not_read(p):
 @pytest.mark.parametrize("p", ["3 durum fazla", "3 durum az", "3 durum çok", "3 durum küçük olasılık"])
 def test_the_count_frame_does_not_carry_a_bound_or_a_doubt(p):
     assert verify(COUNT, _sol(p)).verdict == "UNKNOWN", p
+
+
+# --- Full suite after the confirmation rounds: continuity is relative to the task variable ---
+# The one allow list (`continuity.py`) read every symbol of an exponent as variable, so log(x**n) with a declared
+# parameter n lost its derivative certificate (test_d4_d4e_gorev, test_d4_d4e_tur5). A jump in the variable itself
+# (0**(x**2) at 0) is still refused.
+
+def test_continuity_is_read_in_the_variable_and_a_variable_exponent_still_abstains():
+    import sympy as sp
+    from mathverify.continuity import continuous_where_real
+    x, n = sp.symbols("x n")
+    assert continuous_where_real(x ** n, var=x) is True
+    assert continuous_where_real(x ** n) is False                   # no variable named: the safe reading
+    assert continuous_where_real(sp.Integer(0) ** (x ** 2), var=x) is False
+    assert continuous_where_real(x ** x, var=x) is False
+    assert continuous_where_real(2 ** x, var=x) is True

@@ -14,6 +14,10 @@ A power b**e is continuous where it is real-valued when its exponent is a consta
 With a variable exponent it is exp(e*log(b)), continuous only where b > 0; at b = 0 SymPy gives
 0**0 = 1 and 0**t = 0 for t > 0, so 0**(x**2) is 1 at 0 and 0 around it, a jump at a point where it is
 defined. A variable exponent is accepted only over a base that is a positive constant (2**x, E**x).
+"Constant" is relative to the variable the caller moves (`var`): for a fixed value of a parameter n, x**n is
+x**2 or x**(1/3) or 1/x, continuous where real. Without `var` every symbol counts as variable (the safe
+reading); a caller that knows its variable passes it, or a declared parameter exponent (log(x**n) with n a
+positive integer) loses its certificate (full suite of 10 Dec 2026, d4e R2).
 I, zoo and nan are never part of a real-valued continuous expression.
 """
 from __future__ import annotations
@@ -35,19 +39,20 @@ CONTINUOUS_FUNCS = (
 _NOT_REAL_ATOMS = (sp.I, sp.zoo, sp.nan)
 
 
-def _power_continuous(p: sp.Pow) -> bool:
-    """b**e with a constant exponent, or a variable exponent over a positive constant base."""
+def _power_continuous(p: sp.Pow, var=None) -> bool:
+    """b**e with an exponent constant in `var` (in every symbol when `var` is None), or a variable exponent over a
+    positive constant base."""
     b, e = p.args
-    if not e.free_symbols:
+    if not e.free_symbols if var is None else var not in e.free_symbols:
         return True
     return not b.free_symbols and b.is_positive is True
 
 
-def continuous_where_real(e, extra: tuple = ()) -> bool:
+def continuous_where_real(e, extra: tuple = (), var=None) -> bool:
     """Is every node of `e` an atom other than I, zoo, nan, an Add, a Mul, a power `_power_continuous`
     accepts, or a function of `CONTINUOUS_FUNCS` (or of `extra`, a caller's own nodes whose
     discontinuities it handles itself)? Then `e` is continuous at every interior point of the set where it
-    is real-valued."""
+    is real-valued (in `var`, the other symbols fixed, when `var` is given)."""
     allowed = CONTINUOUS_FUNCS + tuple(extra)
     for n in sp.preorder_traversal(sp.sympify(e)):
         if n.is_Atom:
@@ -57,7 +62,7 @@ def continuous_where_real(e, extra: tuple = ()) -> bool:
         if isinstance(n, (sp.Add, sp.Mul)):
             continue
         if isinstance(n, sp.Pow):
-            if not _power_continuous(n):
+            if not _power_continuous(n, var):
                 return False
             continue
         if isinstance(n, allowed):
@@ -66,7 +71,7 @@ def continuous_where_real(e, extra: tuple = ()) -> bool:
     return True
 
 
-def discontinuous_nodes(e, extra: tuple = ()) -> list[str]:
+def discontinuous_nodes(e, extra: tuple = (), var=None) -> list[str]:
     """The names of the node types of `e` that `continuous_where_real` refuses (for a certificate's
     evidence): an unlisted function or construct, a power with a variable exponent over a base that is not
     a positive constant, I, zoo, nan."""
@@ -77,7 +82,7 @@ def discontinuous_nodes(e, extra: tuple = ()) -> list[str]:
             if any(n == a for a in _NOT_REAL_ATOMS):
                 bad.add(str(n))
         elif isinstance(n, sp.Pow):
-            if not _power_continuous(n):
+            if not _power_continuous(n, var):
                 bad.add("Pow(variable exponent)")
         elif not isinstance(n, (sp.Add, sp.Mul) + allowed):
             bad.add(type(n).__name__)

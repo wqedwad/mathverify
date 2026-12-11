@@ -1991,23 +1991,23 @@ def _claim_undefined_at(claim_conds, nowhere, claimed, var, p) -> bool | None:
     return None if rf is None else not rf
 
 
-def _continuous_where_defined(e) -> bool:
+def _continuous_where_defined(e, var=None) -> bool:
     """Is `e` built of operations continuous on the interior of their domain (`continuity.continuous_where_real`,
-    the verifier's one allow list)?"""
-    return continuous_where_real(e)
+    the verifier's one allow list; in `var` when given)?"""
+    return continuous_where_real(e, var=var)
 
 
-def _abs_factor(f, u):
+def _abs_factor(f, u, var=None):
     """g when f is exactly g*|u|, g and u continuous where defined (no other |.|, no sign or jump); None otherwise."""
     a = sp.Abs(u)
-    if not _continuous_where_defined(u) or u.has(sp.Abs):
+    if not _continuous_where_defined(u, var) or u.has(sp.Abs):
         return None
     if f == a:
         return S.One
     if not isinstance(f, sp.Mul) or list(f.args).count(a) != 1:
         return None
     g = sp.Mul(*[x for x in f.args if x != a])
-    return g if not g.has(sp.Abs) and _continuous_where_defined(g) else None
+    return g if not g.has(sp.Abs) and _continuous_where_defined(g, var) else None
 
 
 def _abs_linear(fa, var, u):
@@ -2016,7 +2016,7 @@ def _abs_linear(fa, var, u):
     zero p of u, g(p) = 0 gives f the derivative h'(p), and g(p) != 0 with u'(p) != 0 a corner (attack on d4e round 3,
     D4E3-RK-8: Max(sin(x), 0)**2, which is C1, had its derivative left undecided)."""
     atoms = [a for a in fa.atoms(sp.Abs) if a.args[0] == u]
-    if len(atoms) != 1 or not _continuous_where_defined(u) or u.has(sp.Abs):
+    if len(atoms) != 1 or not _continuous_where_defined(u, var) or u.has(sp.Abs):
         return None
     D = sp.Dummy("abs")
     try:
@@ -2310,7 +2310,7 @@ def kink_reading(f, var, order: int, region, claimed, claim_conds, nowhere, fcon
         # f = g*|u| of order 1, read at the family's generic point: g = 0 there gives f a derivative (0) at each
         # of them, and the family stays in the comparison (sin(x)*|sin(x)|: 2*cos(x)*|sin(x)| was certified before
         # and stays so); g != 0 and u' != 0 there give a corner at each, and the family is left out
-        g = _abs_factor(fa, u) if order == 1 else None
+        g = _abs_factor(fa, u, var) if order == 1 else None
         if g is None and order == 1:
             g = _abs_linear(fa, var, u)
         gv = [sp.simplify(g.subs(var, p_)) for p_ in family] if g is not None else []
@@ -3291,7 +3291,7 @@ def strict_at(c, var, p) -> bool:
     if getattr(c, "free_symbols", set()) != {var}:
         return False
     u = c.lhs - c.rhs
-    if not continuous_where_real(u):
+    if not continuous_where_real(u, var=var):
         return False
     try:
         sg = certified_sign(u.subs(var, p))
@@ -3411,7 +3411,7 @@ def _strict_for_every(c, var, x0) -> bool:
     if not isinstance(c, (Ne, sp.StrictGreaterThan, sp.GreaterThan, sp.StrictLessThan, sp.LessThan)):
         return False
     u = c.lhs - c.rhs
-    if not continuous_where_real(u):
+    if not continuous_where_real(u, var=var):      # x**n with a parameter n is continuous in x for each value
         return False
     try:
         v = sp.simplify(u.subs(var, x0))

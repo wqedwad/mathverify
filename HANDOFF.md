@@ -242,6 +242,8 @@ Verilmiş kararlar: depo bir başvuru için herkese açılır (24 Kasım, §93; 
 Raporlar `reports/*.md` (üretilir), günlük `reports/check_full.log`. Ara ölçümler: sağlamlık kapısı 0/467 yanlış onay, 0/224 yanlış red (`afab1ac`, §91);
 adversaryal 100 öğe / 7115 saldırıda flipped 0, accepted_wrong 0 (`wip/son-ayristirici` `3b08689`). Süre: `--full` bulutta 65–76 dk (25 ve 3 Kasım; Windows 31 dk, `eab80f1`); CI 43 dk.
 
+**Dal `claude/mathverify-v20a-ve-f3f4` (11 Aralık, bulut, Lean yok, `--full` koşulmadı):** `pytest` tam takım 6141 passed / 101 skipped / 0 failed (takım `.git`'siz kopyada koştu; git isteyen 4 `test_staged_check.py` testi orada düştü, depoda ayrıca koşunca geçti). 558 kararlık fark (`denetim/2026-09-29/v14/fark.py`, taban `master` `588c930`): karar, ilk kötü adım, adım durumu, K4 etiketi ve istisna değişimi 0. Kapılar (`scripts/check.py --full`) bu dalda ölçülmedi; `master` birleştirmesinden önce Lean'li makinede koşulmalı (DECISIONS §95 madde 14).
+
 ## 6. Dallar, etiketler, yedekler
 
 - **Yayın deposu** `wqedwad/mathverify` `master` (25 Kasım); aynı geçmiş özel depoda `ccr-f30c98d6-n0vp2p` dalında: yeniden yazılmış, özel `master`la ortak ata yok; aşağıdaki dal, etiket ve yedek kayıtları **özel depo**
