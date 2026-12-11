@@ -1,0 +1,727 @@
+{
+ "rule": "harness/scope_labels.py docstring (plan §2.6, panel F2)",
+ "items": 139,
+ "questions": 44,
+ "in_scope": 139,
+ "d_items": 22,
+ "d_step_refuted": 22,
+ "labels": {
+  "ayt-ana-002": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-ana-005": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-ana-008": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-ana-010": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-ana-012": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-ana-015": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-ana-017": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "ayt-ana-022": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-diz-002": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-diz-004": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-diz-006": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-diz-008": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-diz-011": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-diz-013": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-diz-015": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-diz-017": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-diz-018": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "ayt-diz-020": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "ayt-int-003": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-int-004": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-int-007": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-int-008": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-int-012": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-int-013": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-int-015": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-int-016": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "ayt-int-018": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "ayt-int-019": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-lim-001": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-lim-002": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-lim-004": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-lim-005": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-lim-007": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-lim-008": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-lim-010": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-lim-011": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-lim-012": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "ayt-lim-013": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-trig-004": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-trig-008": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-trig-013": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-trig-017": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "ayt-tur-002": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-tur-012": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "ayt-tur-016": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-den-002": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-den-003": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-den-007": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-den-010": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-den-011": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-den-013": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-esf-003": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-003": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-004": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-005": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-006": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-009": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-010": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-011": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-014": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-015": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-016": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-017": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-geo-019": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-geo-020": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-kap-001": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-002": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-003": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-004": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-005": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-006": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-kap-007": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-008": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-009": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-010": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-011": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-012": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-013": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-014": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-015": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-kap-016": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-017": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-018": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-019": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-kap-020": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-ola-002": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-ola-004": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-ola-006": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-ola-008": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-ola-010": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-ola-013": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-ola-015": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-ola-017": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-ola-018": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-prob-003": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-004": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-006": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-007": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-008": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-010": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-011": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-014": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-015": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-017": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-prob-019": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-prob-020": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-prob-021": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-say-001": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-say-002": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-say-004": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-say-007": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-say-009": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-say-010": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-say-012": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "tyt-say-015": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "tyt-say-016": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "uni-001": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-003": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-006": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-009": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-010": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-012": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-014": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-017": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "uni-018": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-019": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-002": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-003": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-005": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-007": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-008": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-010": {
+   "cell": "B",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-011": {
+   "cell": "A",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-013": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-014": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-016": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-017": {
+   "cell": "C",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled"
+  },
+  "uni-la-019": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  },
+  "uni-la-020": {
+   "cell": "D",
+   "in_scope": true,
+   "reason": "hand IR decides every A/B/C item as labelled",
+   "deterministic_step": "step_refuted"
+  }
+ }
+}

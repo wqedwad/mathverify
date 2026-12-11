@@ -2,6 +2,7 @@
 
     python -m harness.run_stage 0        # smoke: 1 item, cap 1 USD
     python -m harness.run_stage 1        # calibration: 20 items (balanced, seed 20261210), cap 5 USD
+    python -m harness.run_stage 2        # F3: the 139 leak-free items, cap 16 USD (DECISIONS §97)
 
 The stage's flags, cap, tag and cache directory come from `STAGES`, so a run cannot drift from the decision by a
 mistyped flag. The model environment is set here unless already set to the same value; a different value already in
@@ -9,8 +10,10 @@ the environment stops the run (the decision names the models, a stale shell vari
 API key is never read or printed here: it comes from the project-root `.env` or the environment, as for every run.
 
 After the run the stage's own pass check is printed (stage 0: both judges returned a score, the served models are the
-two requested ids, no served-model mismatch, no item outside the measurement). Stages 2-4 are decided after the
-calibration report (§96 item 5) and are added then.
+two requested ids, no served-model mismatch, no item outside the measurement). Stage 2 starts only on a clean
+tracked tree (the measured commit is printed first) and with the committed scope labels up to date
+(`harness.scope_labels --check`); afterwards it prints the false approvals by the labels and the steps whose check did
+not finish. Stages 3-4 are added after the stage 2 report.
 """
 from __future__ import annotations
 
@@ -34,6 +37,8 @@ STAGES = {
           "argv": ["--limit", "1", "--workers", "1", "--max-cost", "1"]},
     "1": {"tag": "f3_kalib", "cache": "s123", "resume": False,
           "argv": ["--sample", "20", "--seed", "20261210", "--workers", "3", "--pathb", "--no-l6", "--max-cost", "5"]},
+    "2": {"tag": "f3_olcum", "cache": "s123", "resume": True,
+          "argv": ["--workers", "3", "--pathb", "--no-l6", "--max-cost", "16"]},
 }
 
 
@@ -81,6 +86,42 @@ def stage0_check(summary: dict, records: list[dict]) -> list[str]:
     return problems
 
 
+def frozen_commit(root: Path = ROOT) -> tuple[str | None, list[str]]:
+    """(HEAD, changed tracked files). Plan §2.1: the measured code is one commit; untracked files (reports, caches)
+    do not count."""
+    import subprocess
+    try:
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, check=True).stdout.splitlines()
+    except (OSError, subprocess.CalledProcessError) as e:
+        return None, [f"git: {e}"]
+    return head, dirty
+
+
+def stage2_check(records: list[dict], labels: dict) -> list[str]:
+    """The lines stage 2 prints after the run: false approvals counted by the committed labels (plan §2.6: a label
+    is never changed after the run), and the items where a step's check did not finish (DECISIONS §97)."""
+    lab = labels["labels"]
+    lines = []
+    missing = [r["labels"]["id"] for r in records if r["labels"]["id"] not in lab]
+    if missing:
+        lines.append(f"etiketsiz öğe: {missing}")
+    neg = [r for r in records if r["labels"].get("solution_is_correct") is False]
+    fa = [r for r in neg if r.get("verdict") == "CORRECT"]
+    fa_in = [r for r in fa if lab.get(r["labels"]["id"], {}).get("in_scope")]
+    lines.append(f"yanlış onay (öğe): {len(fa)}/{len(neg)}; kapsam içi {len(fa_in)}")
+    for r in fa:
+        i = r["labels"]["id"]
+        lines.append(f"- {i} ({r['labels'].get('cell')}, el IR'ıyla adım denetimi: "
+                     f"{lab.get(i, {}).get('deterministic_step', '-')})")
+    for flag in ("step_check_crashed", "step_check_timed_out"):
+        hit = [r["labels"]["id"] for r in records if flag in (r.get("flags") or [])]
+        lines.append(f"{flag}: {len(hit)}" + (f" {hit}" if hit else ""))
+    return lines
+
+
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) != 1 or args[0] not in STAGES:
@@ -93,6 +134,19 @@ def main(argv=None) -> int:
             print("!! " + c, flush=True)
         return 2
     out = ROOT / "reports"
+    labels = None
+    if stage == "2":
+        head, dirty = frozen_commit()
+        if head is None or dirty:
+            print("!! izlenen dosyalarda değişiklik var ya da git okunamadı; ölçülen kod tek commit olmalı (plan §2.1):\n"
+                  + "\n".join(dirty), flush=True)
+            return 2
+        print(f"ölçülen commit: {head}", flush=True)
+        from harness import scope_labels
+        if scope_labels.main(["--check"]) != 0:
+            print("!! kapsam etiketleri güncel değil (plan §2.6); koşu başlamaz", flush=True)
+            return 2
+        labels = json.loads(scope_labels.LABELS_PATH.read_text(encoding="utf-8"))
     run_argv, cache = stage_argv(stage, out)
     cache.mkdir(parents=True, exist_ok=True)
     os.environ["MATHVERIFY_LLM_CACHE_DIR"] = str(cache)
@@ -109,6 +163,8 @@ def main(argv=None) -> int:
         print("\nAŞAMA 0 " + ("GEÇTİ" if not problems else "GEÇMEDİ:\n- " + "\n- ".join(problems)), flush=True)
         return 0 if not problems else 1
     print(f"\nAşama {stage} bitti: defter ${res['summary'].get('spent_usd')}", flush=True)
+    if labels is not None:
+        print("\n".join(stage2_check(res["records"], labels)), flush=True)
     return 0
 
 

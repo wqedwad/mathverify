@@ -147,7 +147,10 @@ _BLOCK_POSITIVE_FLAGS = {"ir_incomplete", "ir_inconsistent", "contradiction", "p
                          "unit_convention",
                          # several options lie in the declared tolerance window: the letter names none alone
                          # (verifier._options_in_tolerance, final attack G2YO-5)
-                         "options_within_declared_tolerance"}
+                         "options_within_declared_tolerance",
+                         # a step whose check crashed decided nothing; its silence is no agreement, as for a crash of
+                         # the whole step layer (steps.deterministic.STEP_CHECK_CRASHED, DECISIONS §97)
+                         "step_check_crashed"}
 # The abstentions of a layer that decided nothing (verdict unknown), in two written kinds (fourth audit CAP-K1, d4i;
 # denetim/2026-10-01/d4/kararlar_fhi.txt). A MEANING or convention abstention (the problem's meaning, a convention,
 # a free parameter) keeps its UNKNOWN when the only CORRECT comes from a layer outside the deterministic ones (Lean,
@@ -169,7 +172,9 @@ _NOT_PROVEN_FLAGS = {"cas_failed", "cas_unreliable", "cas_timeout", "completenes
                      "relative_tolerance_undecided", "z3_unsupported", "condition_unsolved", "unsupported_task_kind",
                      "l4_undecided", "l4_disagree_uncertified", "l5_inconclusive", "l5_method_failed", "lean_unproved",
                      "lean_audit_failed", "lean_unavailable", "critic_cannot_judge", "critic_unavailable",
-                     "ir_unavailable", "solver_family_unknown", "arg_reading_undecided"}
+                     "ir_unavailable", "solver_family_unknown", "arg_reading_undecided",
+                     # a step that ran out of its time: undecided, said on the result (DECISIONS §97)
+                     "step_check_timed_out"}
 # what a layer notes, no abstention: the scope of a verdict, a notation read, the pipeline's steps, a layer's own result
 _NOTE_FLAGS = {"answer_from_option_letter", "answer_level_only", "steps_not_checked", "payload_cleaned",
                "payload_notation_normalized", "naturals_readings_agree", "domain_list_readings_agree",

@@ -30,6 +30,7 @@ from ..equiv import answers_equivalent
 from ..equiv.random_point import sample_points
 from ..normalize.parse import ParseError, parse_relation, UndeclaredSymbolError, _refuse_reversed_ranges
 from ..sandbox import run as sb_run
+from ..sandbox.pool import failures as sandbox_failures
 
 LAYER = "steps.refute"
 
@@ -78,7 +79,7 @@ def _equivalent(a, b, ctx: Ctx, shape: str, domain=None) -> tuple[bool | None, d
     r = sb_run("mathverify.steps.deterministic:_sandboxed_equivalent", a, b, shape, domain, ctx.seed,
                timeout=timeout)
     if not r.ok:
-        return None, {"error": f"comparison_not_finished: {str(r.error)[:160]}"}
+        return None, {"error": f"comparison_not_finished: {str(r.error)[:160]}", "timed_out": bool(r.timed_out)}
     return r.value
 
 
@@ -1995,6 +1996,32 @@ def _premises_proved_empty(ctx: Ctx) -> bool:
 # solution is never CORRECT with it (final attack, audit of the lens-4 branch SA-YO-1)
 STEP_READING_UNDECIDED = "step_reading_undecided"
 
+# A step whose check did not run to its end is not a step the checkers could not decide. A crash (an exception in the
+# checker, a sandbox worker that never ran the call) decided nothing, so its silence is no agreement: the solution is
+# never CORRECT with it, as for a crash of the whole layer (`layer_exception`). It never occurs on the item set (0 of
+# 280 items, DECISIONS §97); a measured instance was a worker that could not be started, after which every step of a D
+# item was left unknown and the wrong step was approved without a word. A step that ran out of its time (or its
+# worker's memory cap) is a check left undecided, a not-proved abstention like `cas_timeout`: said on the result, so
+# a measurement counts it, while a certificate's CORRECT stands.
+STEP_CHECK_CRASHED = "step_check_crashed"
+STEP_CHECK_TIMED_OUT = "step_check_timed_out"
+
+
+def _check_not_run(status: str, ev, sandbox_failures=()) -> str | None:
+    """`STEP_CHECK_CRASHED` or `STEP_CHECK_TIMED_OUT` for a step left unknown because its check did not finish:
+    an exception in the checker, its time budget, or a sandbox call made for it that did not run (`sandbox_failures`,
+    the failed calls `sandbox.pool.failures` collected while the step was checked). A call that ran and raised is the
+    computation's own answer (SymPy could not do it), not a check that did not run."""
+    if status != "unknown":
+        return None
+    reason = str(ev.get("reason") or "") if isinstance(ev, dict) else ""
+    if reason.startswith("checker_exception") or any("sandbox_unavailable" in r.flags for r in sandbox_failures):
+        return STEP_CHECK_CRASHED
+    if reason in ("step_time_budget_exceeded", "solution_time_budget_exceeded") or any(
+            r.timed_out or "cas_worker_died" in r.flags for r in sandbox_failures):
+        return STEP_CHECK_TIMED_OUT
+    return None
+
 
 def _vacuous(status: str, ev: dict, ctx: Ctx, claim=None, compute: bool = False) -> tuple[str, dict]:
     """A refutation where the problem's own premises hold nowhere in ℝ (`_premises_hold_nowhere`). There no real point is
@@ -3379,12 +3406,15 @@ def check_steps(ir, solution, ctx: Ctx):
                 # the solution's budget is spent: this step is not checked (and joins no premise pool)
                 entry["status"] = "unknown"
                 entry["reason"] = "solution_time_budget_exceeded"
+                step_flags.add(STEP_CHECK_TIMED_OUT)
                 n_unk += 1
                 per_step.append(entry)
                 continue
             chosen = on_boundary = False
             conds: list = []
             token = _deadline.set(time.monotonic() + min(_STEP_BUDGET, left))
+            sandbox_scope = sandbox_failures()
+            sb_failed = sandbox_scope.__enter__()
             try:
                 try:
                     conds = _written_relations(st.claim, step_ns)
@@ -3491,7 +3521,11 @@ def check_steps(ir, solution, ctx: Ctx):
                 status, ev, why, chosen = "unknown", {"reason": "step_time_budget_exceeded"}, None, False
             finally:
                 _deadline.reset(token)
+                sandbox_scope.__exit__(None, None, None)
             step_flags.update((ev or {}).get("flags", ()) if isinstance(ev, dict) else ())
+            not_run = _check_not_run(status, ev, sb_failed)
+            if not_run:
+                step_flags.add(not_run)
             if why is not None:
                 # the value SymPy checked is not the value of what was written: neither verified
                 # nor a premise (principle 12). A refutation stands: the checkers refute only a

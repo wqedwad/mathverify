@@ -26,6 +26,8 @@ import random
 import sys
 import time
 import traceback
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -332,11 +334,40 @@ class Sandbox:
             v = self.call(fn_path, *args, timeout=timeout, seed=seed, **kwargs)
             return CasResult(True, v, None, False, (time.perf_counter() - t0) * 1000, fn_path)
         except SandboxTimeout as e:
-            return CasResult(False, None, str(e), True, (time.perf_counter() - t0) * 1000,
-                             fn_path, ["cas_timeout"])
+            return _noted(CasResult(False, None, str(e), True, (time.perf_counter() - t0) * 1000,
+                                    fn_path, ["cas_timeout"]))
         except SandboxError as e:
-            return CasResult(False, None, str(e), False, (time.perf_counter() - t0) * 1000,
-                             fn_path, ["cas_error"])
+            msg = str(e)
+            # the worker never ran the call (it did not start or the pipe was gone): no answer of the computation;
+            # a worker that died during it hit its memory cap, a resource limit like the time limit
+            extra = ["sandbox_unavailable"] if msg.startswith(_UNAVAILABLE) else \
+                ["cas_worker_died"] if msg.startswith("worker died") else []
+            return _noted(CasResult(False, None, msg, False, (time.perf_counter() - t0) * 1000,
+                                    fn_path, ["cas_error", *extra]))
+
+
+# The failed calls of the running check, for a caller that must tell "the computation could not decide" from "the
+# computation did not run" (steps.deterministic, DECISIONS §97). A list while `failures()` is active, else None.
+_UNAVAILABLE = ("worker did not become ready", "cannot send to worker")
+_FAILURES: ContextVar[list | None] = ContextVar("mathverify_sandbox_failures", default=None)
+
+
+def _noted(r: CasResult) -> CasResult:
+    rec = _FAILURES.get()
+    if rec is not None:
+        rec.append(r)
+    return r
+
+
+@contextmanager
+def failures():
+    """Collect the failed sandbox calls made inside the block (a list of CasResult)."""
+    rec: list = []
+    token = _FAILURES.set(rec)
+    try:
+        yield rec
+    finally:
+        _FAILURES.reset(token)
 
 
 import threading as _threading

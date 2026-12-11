@@ -74,6 +74,8 @@ hataları aynı dağılımdan değildir, ikisi ayrı raporlanır ve **birleştir
    önce yazılır ve commit'lenir; koşudan sonra bir yanlış onayı "kapsam dışı" diye yeniden sınıflamak yasaktır (panel F2).
    Bilinen bir yanlış onay önceden kayda geçer: `tyt-prob-018` (D hücresi) elle yazılmış IR'la da CORRECT alıyor; bu
    öğe sonuçta yanlış onay olarak sayılır, "bilinen" notuyla. **Bu etiket dosyası henüz yazılmadı; aşama 2'den önce gerekli.**
+   Düzeltme (11 Aralık 2026): etiket dosyası yazıldı, `evalset/scope_labels.json` (`harness/scope_labels.py`, kural
+   DECISIONS §97 madde 2): sızıntısız 139 öğenin 139'u kapsam içi; aşama 2 dosya güncel değilse başlamaz.
 
 ## 3. Örneklem
 
@@ -184,14 +186,14 @@ F8 (payda) ve F13 (tasarımdaki güç tablosu) için ayrıca bekler.
 | Bulgu | Durum |
 |---|---|
 | F1 sızıntı (soru metni) | giderildi: `run_f3` soru metnine göre dışarıda bırakıyor; birincil analiz sızıntısız 139 öğe |
-| F2 kapsamın sonradan yeniden sınıflanması | kural yazıldı (§2.6); etiket dosyası **açık** |
+| F2 kapsamın sonradan yeniden sınıflanması | kural yazıldı (§2.6); etiket dosyası yazıldı ve commit'lendi (DECISIONS §97) |
 | F3 kümelenme | birincil analiz soru düzeyinde (§1); %1 iddiası bilinen sınır |
 | F4 durdurma kuralları yalnız kağıtta | sınır ve kimlik hatası kodda; kalanı elle, raporda işaretli (§5) |
 | F5 bütçe sınırı açık kapı | giderildi: süreç düzeyinde defter, işçide durdurma, yol b dahil, `--max-cost` zorunlu |
 | F6 aşama 2'de L6, çözücü ailesi | `--no-l6`; aile değeri koşudan önce DECISIONS'a |
 | F7 olumsuz örneklem yanlılığı | §3'te yazıldı; üreteç ve mühürlü küme **açık** |
 | F8 payda | kural yazıldı (§3) |
-| F9 sandbox zaman aşımında boş bayraklı CORRECT | **bilinen sınır**, şimdilik gözlenmedi; zorla zaman aşımı deneyinde 11 D öğesi; koşu raporunda `timeout` bayrağı sayılacak |
+| F9 sandbox zaman aşımında boş bayraklı CORRECT | giderildi (DECISIONS §97 madde 3): denetimi bitmeyen adım `step_check_timed_out` (görünür) ya da `step_check_crashed` (CORRECT olmaz) bayrağı alır; aşama 2 ikisini de sayar |
 | F10 kalibrasyon temsili değil | giderildi: `--sample N --seed S`, hücrelere dengeli |
 | F11 önbellek karışması | giderildi: koşuya özel önbellek dizini zorunlu, tekrar ayrı sayılıyor, kesilen ve reddedilen cevap önbelleğe girmiyor, hizmet veren model raporda |
 | F12 simge sınıflayıcısı | §6 düzeltmesi |

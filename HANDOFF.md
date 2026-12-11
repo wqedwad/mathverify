@@ -84,6 +84,10 @@ eski** (18 Eylül, 218 öğenin 64'ü). F4 (kritik + meta-doğrulama): kod tamam
    `MATHVERIFY_ANTHROPIC_B_MODEL=claude-fable-5-2`, koşuya özel `MATHVERIFY_LLM_CACHE_DIR`; ön kontrol iki hakem modelinin farklı olmasını
    ister. Koşu sahibinin bilgisayarında (anahtar orada `.env`'de; bulut oturumu anahtar almaz). Aynı koşuda SS-OT-1 (çıkarıcının "esas
    argüman"ı `arg` mı `atan2` mı) ölçülür.
+   **11 Aralık:** aşama 0 ve 1 geçti (defter 1,86 $; yanlış onay 0; 20 öğede 1 UNKNOWN; DECISIONS §97). Kapsam etiketleri
+   yazıldı (`evalset/scope_labels.json`, 139/139 kapsam içi); denetimi bitmeyen adım artık sonuçta görünüyor (`step_check_crashed`
+   CORRECT'i engeller, `step_check_timed_out` not). Sıradaki: sahibinin bilgisayarında aynı commit'te `check.py --full` 24/24, sonra
+   `python -m harness.run_stage 2` (16 $). S2b üreteci ve mühürlü küme aşama 4'ten önce açık.
 7. **YKS 2025–2026 matematik ölçümü:** birleştirmeden sonra, ayrı sohbette, abonelikle (DECISIONS §87).
 8. **V19'a dokunulmaz** (kullanıcı: "sonra çözeceğiz"). İsteğe bağlı: başka aileden çözücü (K4 e); önyükleyici 250 → 275 s (B1–B2); kapsama işleri (§4.2); eksik
    yedek etiketleri (PR #3, #4, #9, #10, #12–#14 öncesi, §6).
