@@ -811,3 +811,31 @@ maliyeti azaltır ama ölçülen yapılandırmayı ve hakemin gücünü değişt
   - `reports/p1/` çıktısı;
   - `mp.dps` sızıntısı;
   - sandbox düşmesi, CAS zaman aşımı ve katman istisnası.
+
+## §105 — İnceleme kurulunun dar turu (58c6cb8)
+
+Üç bağımsız incelemeci yalnız kendi koşullarını 58c6cb8'de yeniden sınadı.
+
+- **Mimari (A1–A6): onay.** Bütün koşullar karşılandı. Paket genelinde `withdrawn` dışında katman yeniden kuran yol
+  yok. `no_written_claim` yalnız adım yapısından tek yerde konuyor; çözücü metni onu koyamıyor. Kalan küçük notlar:
+  `docs/SOLVER_FORMAT.md:145` ve `docs/COZUCU_AJAN_TASARIM.md:286` hâlâ "kabul kapısı `solution_verdict` okur" diyor;
+  HANDOFF §2 §103'ü commit'lenmemiş sayıyor; `run_stage` kayıtları `run_p1`'den değil `run_f3`'ten geliyor (§103'teki
+  ifade yanlış; `run_f3` zaten `argument` ve `solution_verdict` yazıyor). `metrics.py` yeniden hesabı
+  `argument_gaps`'i okumuyor; bugün erişilemez (hiçbir koşu `run_steps=False` kullanmıyor, kayıtlı 10 jsonl'de
+  `argument` alanı yok).
+- **Ölçüm geçerliliği (C1–C7, belge): onay.** Sahte istemcilerle: $3 tavan, tek işçi, aşım yok; çağrı bedeli sınırın
+  iki katına zorlanınca aşım işçi × fazla ile sınırlı kaldı; iki koşu ortak harcama dosyasında doğru toplandı;
+  öldürülen koşudan sonra açık rezervasyon sınırıyla sayıldı. Engel olmayan bulgular: (1) sunucu tarafı yedek modelin
+  verdiği cevap işaretlenmiyor, ölçüm sonrası `meta.ledger.served_mismatches == 0` şartı aranacak, değilse sonuç
+  "karışık yapılandırma" diye raporlanacak; (2) `--budget-total` hesabın $37 tavanını bilmiyor, ortak dosya ancak aynı
+  önbellek ana klasörüyle tutuluyor; (3) `cas_timeout` dışlaması C'yi parlatabilir, "sayılsaydı C" birlikte verilecek;
+  (4) anahtar benzeri birkaç kalıp hâlâ geçiyor ("Yanıt 16", "Doğru: C", `[16]`), yazıya geçirme kontrol listesine
+  eklenecek.
+- **Matematik doğruluğu (M1–M5): yalnız cevap düzeyli gerçek soru ölçümü için onay.** M1, M2, M4 karşılandı. M3 bir
+  varyantta açık: `note 25 = L` + `conclude L = 4` hâlâ çözüm düzeyi CORRECT. M1'in "karşı örnekte her öncül gerçel
+  olmalı" kuralı fazla geniş: öncülde açık `I` olunca (karmaşık eşitlik, gerçel bilinmeyenler) yanlış adımlar artık
+  çürütülmüyor; doğru cevaplı bir örnekte karar INCORRECT → CORRECT döndü (çözüm düzeyi UNKNOWN kaldı). M5'te listelenen
+  açıklar kapandı, kalan kalıplar (`0sorry`, `..theorem`, satır başı olmayan komutlar, konumsal yerel bayrak) REPL
+  denetimiyle hâlâ korunuyor ama ekranda kapatılacak. Gerçek soru ölçümü `steps: []` ile koştuğu ve yalnız `verdict`
+  okuduğu için bu açıklar onu etkilemiyor. **Çözüm düzeyi karar ya da gerekçe durumu bir kapı olarak kullanılmadan
+  önce M3 varyantı ve `I` kapsamı kapatılacak.**
