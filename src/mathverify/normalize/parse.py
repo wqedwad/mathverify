@@ -3679,6 +3679,13 @@ def parse_relation(s: str, ns: dict[str, Any] | None = None):
         except Exception as e:  # noqa: BLE001 - latex2sympy raises a bare Exception
             raise ParseError(f"LaTeX parse failed for {s!r}: {e}") from e
     s2 = preclean(s)
+    # "x >= 0, y >= 0": a top-level list of relations is their conjunction. Read only when every
+    # comma part is itself a relation, so "x, y > 0" or a tuple stays unread. An extracted given in
+    # this form raised here and the step check of tyt-kap-020 crashed on all three repeats (stage 2,
+    # 11 Dec 2026; DECISIONS §98.8).
+    commas = _split_commas(s2)
+    if len(commas) > 1 and all(len(_split_top_level(c)) > 1 for c in commas):
+        return And(*[parse_relation(c, ns) for c in commas])
     # explicit And/Or already in sympy syntax
     parts = _split_top_level(s2)
     if len(parts) == 1:
