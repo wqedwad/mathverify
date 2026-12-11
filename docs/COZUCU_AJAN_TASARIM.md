@@ -313,3 +313,58 @@ Hepsi **[tasarım, denenmedi]**.
   `run_f3` ve aşama 4'ün harcadığı `run_solver` aynı denetimleri koşar; sabitlenmiş (override) bir sağlayıcı
   istemcisinin modeli de denetlenir. Tarihli kimlik (`claude-opus-5-5-20261201` gibi) fiyat ve önbellek için takma
   ada indirgenir (`canonical_model`); aynı takma adın iki farklı tarihli sürümü aynı sayılır, bu bilinen bir sınırdır.
+
+## 12. Dış öneri değerlendirmesi (11 Aralık 2026)
+
+Bir başka ajanın üç önerisi (gerçek hata kaynağı, deneme sınırı ve iki kapı, aynı sağlayıcıdan hakemler) bu belge,
+`docs/F3F4_OLCUM_PLANI.md` §3 (S2a, S2b) ve §11 D1 ile karşılaştırıldı. Aritmetik kesin binom üst sınırıyla
+(1 − 0,05^(1/n)) yeniden hesaplandı: 0/129 → %2,30; %1 için 299; %0,3 için 998; deneme sınırları 0,43 / 1,01 / 3,35;
+k = 8 için 2385, hepsi doğru. Tek düzeltme: p = %2,4, k = 8 için 1 − (1 − p)^k = %17,7 (öneride %17,5). Ek bilgi:
+sentetik yakalama 18/22'nin Wilson %95 aralığı %61,5–%92,7'dir; sentetik yakalama gücü de dar bilinmiyor.
+
+**Zaten planda olanlar.** Gerçek çözücü hataları S2a'dır (düşük çaba ve başka aile); geliştirme/mühürlü bölme, soru
+düzeyinde bölme ve ≥ 299 hedefi S2b'dedir; S2b'nin doğrulayıcının en iyi bildiği hatalara kaydığı (panel F7) yazılıdır.
+Deneme sayısıyla biriken yanlış onay D1'dir; ölçütü zaten uyarlanır (soru başına herhangi bir denemede yanlış CORRECT)
+ve ücretsiz ölçümü §9 adım 1'dir. Aynı sağlayıcı sınırı F3 raporunda işaretlidir.
+
+**Reddedilen kısım.** 1 − (1 − p)^k bir güvenlik sınırı olarak kullanılmaz; "k ≤ 3,35" gibi bir deneme sınırı
+yazılmaz [benim çıkarımım]. Formül denemelerin bağımsız ve p'nin sabit olduğunu varsayar; ikisi de tutmaz. Bir sorunun
+denemeleri aynı IR'ı ve aynı deterministik çekirdeği paylaşır, bu yüzden bağımlıdır; bu riski formülün altına iter.
+Döngü kapının geri bildirimine göre aday değiştirir, bu yüzden pasif hatalarda ölçülen p seçilmiş adaylar için geçmez;
+bu riski formülün üstüne iter. Hangi etkinin baskın olduğu ölçülmeden bilinemez. Geçerli tek sayı D1'in uyarlanır
+ölçütüdür.
+
+**Benimsenenler (hepsi [tasarım, denenmedi]).**
+
+- **E1, iki kapı.** Döngü içindeki kapı *geri bildirim kapısıdır* ve sınırsız sorgulanabilir; hatası yalnız verimi
+  düşürür. *Kabul kapısını* döngü hiç sorgulamaz: son aday için bir kez çağrılır ve reddi **kesindir** (yeniden deneme
+  yok, çıkış "çözemedim"). Kesin olmazsa kabul kapısı da k kez sorgulanır ve ayrım anlamını yitirir.
+- **E2, kabul kapısında bağımsız IR.** Kabul kapısı IR'ı soru metninden farklı bir istemle (mümkünse başka bir modelle)
+  yeniden çıkarır ve D2'deki dondurulmuş IR'la karşılaştırır. Kanonik özetler (D2) farklıysa çıkış "çözemedim
+  (biçimselleştirme belirsiz)"dir; bu, ek çekirdek koşusu gerektirmeyen bir çekimser kalma işaretidir. Gerekçe: aşama
+  2'deki tek yanlış onayın kökü IR ve adım bağlamaydı (DECISIONS §99).
+- **E3, çekirdeği paylaşmayan bir denetim.** İki kapı aynı deterministik çekirdeği paylaşır, yani ortak kör noktaları
+  vardır. Kabul kapısına çekirdekten geçmeyen bir denetim eklenir: nihai cevabın, yeniden çıkarılan IR'ın koşullarına
+  sayısal yerine konması. Kör noktayı kapatmaz, yalnız daraltır.
+- **E4, ölçülecek koşullu oran.** Kabul kapısının yanlış onay oranı pasif hatalarda değil, **geri bildirim kapısından
+  geçmiş adaylarda** ölçülür, çünkü kabul kapısına yalnız bunlar ulaşır. §9 adım 1'in tekrarı bu oranı ücretsiz verir:
+  geri bildirim kapısının ilk CORRECT verdiği bozulmuş adaylardan kaçını kabul kapısının reddettiği. Bu yüzden §9 adım 1,
+  gerçek hata üretiminden (aşağıda E5) önce koşar; sonucu E5'in hangi hata sınıflarına ağırlık vereceğini belirler.
+- **E5, gerçek hata kümesine iki tabaka.** S2a'ya ek olarak güçlü çözücünün **kendi** hataları, onu yanıltacak kadar
+  zor sorularda toplanır. Zayıf model veya düşük çaba hataları ayrı tabaka olarak raporlanır, havuzlanmaz; iki tabaka
+  farklı hata dağılımlarıdır. Örneklem hedefleri soru değil **mühürlü yarıdaki yanlış çözüm** sayısıdır: %1 iddiası
+  için 299, %0,3 için 998 yanlış çözüm. Bu yüzden üretimden önce verim (soru başına yanlış çözüm oranı) ve maliyet kalan
+  bütçeye karşı küçük bir kalibrasyonla tahmin edilir; harcama proje sahibinin onayıyla.
+- **E6, "doğru cevap, yanlış akıl yürütme".** Ne S2a (adım etiketi yok) ne S2b (yalnız SymPy'nin kanıtlayabildiği
+  bozmalar) bu sınıfı ölçer. Etiketi SymPy veremez; insan etiketi gerekir. Önce tanım: kapı **cevabı** mı onaylar,
+  **çözümü** mü? Çözüm onaylanıyorsa yanlış adımlı doğru cevap bir yanlış onaydır. Hazır dış aday: ProcessBench (arXiv
+  2412.06559; insan etiketli ilk hatalı adım). Yalnız özeti okundu; İngilizce yarışma soruları olduğu ve IR çıkarımı API
+  harcaması gerektirdiği için kullanımı ayrı bir maliyet kararıdır.
+- **E7, oranın tanımı.** "%1 yanlış onay" iki şey olabilir: yanlış aday başına ya da soru başına (D1). Örneklem
+  büyüklüğü buna göre değişir; her raporda hangisi olduğu yazılır.
+- **E8, aynı sağlayıcı.** Başka bir model ailesi yeni bir anahtar ve harcama demektir, proje sahibinin kararıdır.
+  O karara kadar her raporda iki hakemin de aynı sağlayıcıdan olduğu sınır olarak yazılır. E2'nin yeniden çıkarımı başka
+  aile kullanabilirse en çok orada değer üretir.
+
+**Sıra.** §9 adım 1 (ücretsiz, E4'ün ölçümüyle) → HANDOFF'taki ücretsiz yeniden denetim → aşama 3 → E5/E6 (kalibrasyon
+ve onaydan sonra) → döngü iskeleti (E1–E3 arayüzleriyle). E8 her aşamada not edilir.
