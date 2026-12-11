@@ -1391,6 +1391,8 @@ def main(argv=None) -> int:
     ap.add_argument("--plan", action="store_true",
                     help="yalnız kademeli kontrol kararını yaz (çıkış 0: başka bir şey gerekmez, 1: gerekli; "
                          "ne olduğunu karar satırı söyler)")
+    ap.add_argument("--jobs", type=int, default=1, metavar="N",
+                    help="testleri N süreçte koştur (pytest-xdist gerekir; 1: sıralı, varsayılan)")
     ap.add_argument("--no-fetch", action="store_true",
                     help="origin/master'ı çekme, dalın origin'deki hâlini okuma: uzaklı bir depoda master dışındaki "
                          "her dalda, master'da belge ya da kod değiştiyse karar TAM olur")
@@ -1467,8 +1469,13 @@ def _main(args) -> int:
         print("== Lean ısınma ==")
         run([PY, "-c", _LEAN_WARMUP], "lean_warmup")
 
-    print("== testler ==")
-    rc, out = run([PY, "-m", "pytest", "tests", "-q", "-rfEs", "-o", "addopts=-p no:cacheprovider"], "pytest")
+    jobs = getattr(args, "jobs", 1) or 1
+    cmd = [PY, "-m", "pytest", "tests", "-q", "-rfEs", "-o", "addopts=-p no:cacheprovider"]
+    if jobs > 1:
+        # each xdist worker owns its sandbox pool and seeds it as a serial run does
+        cmd += ["-n", str(jobs), "-p", "xdist"]
+    print(f"== testler ({jobs} süreç) ==" if jobs > 1 else "== testler ==")
+    rc, out = run(cmd, "pytest")
     last = [l for l in out.splitlines() if "passed" in l or "failed" in l]
     gates.append(gate("birim testleri", last[-1].strip() if last else "?", "hepsi geçer", rc == 0))
     for line in pytest_problems(out)[:40]:

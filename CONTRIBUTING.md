@@ -24,6 +24,7 @@ skip themselves, which `pytest -rs` shows.
 .venv/bin/python -m pytest tests -rs          # the test suite
 .venv/bin/python scripts/check.py --plan      # which check your change needs
 .venv/bin/python scripts/check.py --full      # all 24 gates (needs Lean; slow)
+.venv/bin/python scripts/check.py --full --jobs 8   # the same, tests in 8 processes (needs pytest-xdist)
 ```
 
 CI runs the test suite without Lean on every pull request. A change to code needs one

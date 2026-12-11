@@ -2012,21 +2012,65 @@ STEP_CHECK_TIMED_OUT = "step_check_timed_out"
 # read can all be silent, so the answer alone decided CORRECT. Measured (F3 stage 2, DECISIONS §98): tyt-say-016's
 # hand steps name `n`, its extracted IR names the number otherwise, all four steps were skipped and the wrong
 # `3*n = 74` was approved. The solution is never CORRECT with such a symbol.
+# A tie is no longer a step that merely names the symbol next to a variable (DECISIONS §99): `c = n + 4`, itself
+# unread, let every other step go unread. A symbol is read through its explicit definition (`u = sqrt(x + 4)`,
+# `n = 24`: the symbol alone on one side), substituted into the steps after it; it is tied when the definition
+# names a variable of the IR, or when a step that names both is read and verified. A step left unread, and a
+# symbol never tied, forbid CORRECT.
 STEP_SYMBOLS_UNBOUND = "step_symbols_unbound"
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 
-def _unbound_symbols(undeclared: set, ir, solution) -> set:
-    """The undeclared names that no step's claim writes next to a variable of the IR."""
-    if not undeclared:
-        return set()
-    declared = {v.name for v in getattr(ir, "vars", ()) or ()}
-    tied: set = set()
-    for s in solution.steps:
-        ids = set(_IDENT.findall(s.claim or ""))
-        if ids & declared:
-            tied |= ids
-    return set(undeclared) - tied
+def _solver_text(text: str) -> str:
+    from ..normalize.parse import _strip_invisible, preclean
+    return preclean(_strip_invisible(text))
+
+
+def _with_definitions(text: str, defs: dict[str, str]) -> str | None:
+    """`text` with each defined solver symbol replaced by its definition, or None where a name is used as a
+    function (`f(2)`): a definition of a value says nothing about a call."""
+    out = _solver_text(text)
+    for name, expr in defs.items():
+        if re.search(rf"(?<![A-Za-z_0-9.]){re.escape(name)}\s*\(", out):
+            return None
+        out = re.sub(rf"(?<![A-Za-z_0-9.]){re.escape(name)}(?![A-Za-z_0-9])", lambda _m, e=expr: e, out)
+    return out
+
+
+def _bare_sides(text: str) -> tuple[str, str] | None:
+    """The two sides of a claim written as one equation `L = R`, else None."""
+    from ..normalize.parse import _split_top_level
+    try:
+        parts = _split_top_level(_solver_text(text))
+    except Exception:  # noqa: BLE001
+        return None
+    if len(parts) != 2 or parts[1][0] != "=":
+        return None
+    return parts[0][1].strip(), parts[1][1].strip()
+
+
+def _solver_definition(text: str, fresh: set, defs: dict[str, str], ns: dict[str, Any]):
+    """(name, expression text) when `text` defines one new solver symbol: the symbol alone on one side, the other
+    side over names the problem declares or the solver defined earlier. Else None."""
+    sides = _bare_sides(text)
+    new = set(fresh) - set(defs)
+    if sides is None or len(new) != 1:
+        return None
+    name = next(iter(new))
+    for alone, other in (sides, sides[::-1]):
+        if alone != name or name in _IDENT.findall(other):
+            continue
+        if not set(_IDENT.findall(other)) - set(ns) <= set(defs):
+            return None
+        expr = _with_definitions(other, defs)
+        if expr is None:
+            return None
+        try:
+            parse_relation(f"({expr}) = 0", ns)
+        except Exception:  # noqa: BLE001 - not an expression the parser reads
+            return None
+        return name, f"({expr})"
+    return None
 
 
 def _undeclared_names(text: str, ns: dict[str, Any]) -> set:
@@ -3253,6 +3297,135 @@ def _with_sequence_terms(ir, ctx: Ctx, text: str, ns: dict[str, Any]):
     return None if out.atoms(AppliedUndef) else out
 
 
+def _sequence_closed_form(ir, ctx: Ctx, text: str, ns: dict[str, Any]):
+    """(status, evidence) of a step that states the general term of the task's own sequence (`a(n) = 3*n + 2`),
+    else None. Refuted where it differs from a term the recurrence determines, at an index the claim's variable
+    may take; verified when it also satisfies the recurrence identically and the initial values (induction);
+    unknown otherwise. Such a step was unread, and an unread step forbids CORRECT (ayt-diz-008, DECISIONS §99)."""
+    from sympy.core.function import AppliedUndef
+    from ..certify.series import _parse_initial, _rec_ns, _shifts, _written_conditions, sequence_term_values
+    p = ir.task.params or {}
+    if ir.task.kind not in ("recurrence_term", "closed_form") or not isinstance(p.get("recurrence"), str):
+        return None
+    fname, var = p.get("name", "a"), p.get("var", "n")
+    if not isinstance(fname, str) or fname in ns:
+        return None
+    try:
+        rel = _parse_claim(text, dict(ns, **{fname: sp.Function(fname)}))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(rel, Eq):
+        return None
+    for call, g in ((rel.lhs, rel.rhs), (rel.rhs, rel.lhs)):
+        if (isinstance(call, AppliedUndef) and call.func.__name__ == fname and len(call.args) == 1
+                and isinstance(call.args[0], sp.Symbol) and not g.atoms(AppliedUndef)
+                and g.free_symbols <= {call.args[0]}):
+            k_ = call.args[0]
+            break
+    else:
+        try:
+            return _sequence_relation(ir, ctx, rel, fname, var, p)
+        except Exception:  # noqa: BLE001 - not read: left to the solver-symbol rule
+            return None
+    try:
+        rns, f, n = _rec_ns(ctx, fname, var)
+        initial = _parse_initial(p.get("initial", {}), rns)
+    except Exception:  # noqa: BLE001
+        return None
+    if not initial:
+        return None
+    restr = [r for r in (ctx.var_constraints() or []) if getattr(r, "free_symbols", set()) == {k_}]
+    target = p.get("index")
+    idx = set(range(min(initial), min(initial) + 12)) | ({int(target)} if isinstance(target, int) else set())
+    idx = {i for i in idx if all(_holds(r.subs(k_, i), {}) is True for r in restr)}
+    _, terms = sequence_term_values(ir, ctx, idx)
+    ev: dict[str, Any] = {"reason": "general_term_of_the_task_sequence", "indices_checked": len(terms)}
+    for i in sorted(terms):
+        d = sp.simplify(g.subs(k_, i) - terms[i])
+        if d.is_number and d != 0:
+            return "refuted", {**ev, "counterexample": {str(k_): str(i)}, "term": str(terms[i]),
+                               "claimed": str(g.subs(k_, i))}
+    try:
+        rec = parse_relation(p["recurrence"], rns)
+        conds = _written_conditions(p["recurrence"], rns)
+        sh = _shifts(rec, f, n)
+        if conds or not sh or not isinstance(rec, Eq):
+            return "unknown", ev
+        rec = rec.subs(n, n - max(sh))
+        order = max(sh) - min(sh)
+        i0 = min(initial)
+        if not set(range(i0, i0 + order)) <= set(initial) or not terms:
+            return "unknown", ev
+        calls = {c: g.subs(k_, c.args[0]) for c in rec.atoms(AppliedUndef) if c.func == f}
+        if sp.simplify((rec.lhs - rec.rhs).xreplace(calls)) == 0 and \
+                all(sp.simplify(g.subs(k_, i) - v) == 0 for i, v in initial.items()):
+            return "verified", {**ev, "route": "induction"}
+    except Exception:  # noqa: BLE001 - not proved
+        pass
+    return "unknown", ev
+
+
+def _sequence_relation(ir, ctx: Ctx, rel, fname: str, var: str, p: dict):
+    """(status, evidence) of a step that relates terms of the task's own sequence at one symbolic index
+    (`a(n) = a(n-1) + 2*a(n-2)`), else None. Refuted where it fails at an index whose terms the recurrence
+    determines; verified when it is the task's recurrence itself, shifted or with its sides swapped; unknown
+    otherwise (true at the indices checked is no proof). It was read through the IR's variable before §99; the
+    solver-symbol rule must not call the task's own sequence name a solver symbol (DECISIONS §99.7)."""
+    from sympy.core.function import AppliedUndef
+    from ..certify.series import _parse_initial, _rec_ns, _shifts, _written_conditions, sequence_term_values
+    calls = [c for c in rel.atoms(AppliedUndef)]
+    if not calls or any(c.func.__name__ != fname or len(c.args) != 1 for c in calls):
+        return None
+    syms = rel.free_symbols
+    if len(syms) != 1:
+        return None
+    k_ = next(iter(syms))
+    offs = []
+    for c in calls:
+        o = sp.simplify(c.args[0] - k_)
+        if not (o.is_Integer):
+            return None
+        offs.append(int(o))
+    try:
+        rns, f, n = _rec_ns(ctx, fname, var)
+        initial = _parse_initial(p.get("initial", {}), rns)
+    except Exception:  # noqa: BLE001
+        return None
+    if not initial:
+        return None
+    restr = [r for r in (ctx.var_constraints() or []) if getattr(r, "free_symbols", set()) == {k_}]
+    lo, target = min(initial), p.get("index")
+    span = range(lo - min(offs), lo - min(offs) + 12)
+    need = {i + o for i in span for o in offs} | ({int(target)} if isinstance(target, int) else set())
+    _, terms = sequence_term_values(ir, ctx, need)
+    ev: dict[str, Any] = {"reason": "relation_among_terms_of_the_task_sequence"}
+    checked = 0
+    for i in span:
+        if any(i + o not in terms for o in offs):
+            continue
+        if not all(_holds(r.subs(k_, i), {}) is True for r in restr):
+            continue
+        diff = (rel.lhs - rel.rhs).subs(k_, i)
+        d = sp.simplify(diff.xreplace({c.subs(k_, i): terms[int(c.args[0].subs(k_, i))] for c in calls}))
+        checked += 1
+        if d.is_number and d != 0:
+            return "refuted", {**ev, "counterexample": {str(k_): str(i)}, "indices_checked": checked}
+    ev["indices_checked"] = checked
+    try:
+        rec = parse_relation(p["recurrence"], rns)
+        if _written_conditions(p["recurrence"], rns) or not isinstance(rec, Eq):
+            return "unknown", ev
+        mine = (rel.lhs - rel.rhs).subs(k_, n)
+        theirs = rec.lhs - rec.rhs
+        sh_m, sh_t = max(_shifts(Eq(mine, 0), f, n) or [0]), max(_shifts(rec, f, n) or [0])
+        mine, theirs = mine.subs(n, n - sh_m), theirs.subs(n, n - sh_t)
+        if checked and (sp.simplify(mine - theirs) == 0 or sp.simplify(mine + theirs) == 0):
+            return "verified", {**ev, "route": "the_task_recurrence"}
+    except Exception:  # noqa: BLE001 - not proved
+        pass
+    return "unknown", ev
+
+
 # An undecided identity check that the premises' values may decide: a parameter with no value, Karr's value
 # of a backward range, or an operation SymPy cannot close while a symbol is free. With a = 1/2 given,
 # "Sum(a**k, (k, 0, oo)) = 3" stayed unknown (SymPy's sum is a Piecewise in |a| < 1), and the right
@@ -3345,7 +3518,11 @@ def check_steps(ir, solution, ctx: Ctx):
         objects = _task_objects(ir, ctx)
         first_bad = None
         step_flags: set = set()                   # a step's own abstention flags (`STEP_READING_UNDECIDED`)
-        undeclared: set = set()                   # names of the steps skipped as undeclared_symbol
+        defs: dict[str, str] = {}                 # solver symbol -> its definition, as text (`(sqrt(x + 4))`)
+        tied: set = set()                         # solver symbols whose meaning reached the problem
+        fresh_seen: set = set()                   # every solver symbol a step named
+        unread: list = []                         # (entry, claim, names, namespace) of the steps left unread
+        declared = {v.name for v in getattr(ctx.ir, "vars", ()) or ()}
         started = time.monotonic()
         n_ref = n_ver = n_unk = n_skip = n_malformed = 0
         case_claims: dict[str, Any] = {}          # id -> relation assumed in a case branch
@@ -3368,6 +3545,7 @@ def check_steps(ir, solution, ctx: Ctx):
 
         for idx, st in enumerate(solution.steps, start=1):
             entry: dict[str, Any] = {"id": st.id, "kind": st.kind, "index": idx}
+            text, named, redefines = st.claim, set(), None
             if st.kind == "case" and st.claim.strip():
                 try:
                     c = _parse_claim(st.claim, ctx.ns)
@@ -3391,14 +3569,52 @@ def check_steps(ir, solution, ctx: Ctx):
                 if claim is None:
                     claim, read_with = _with_bound_dummies(st.claim, step_ns), "bound_variables"
                 if claim is None:
-                    # The solver named something of its own (`u = sqrt(x+4)`). Well-formed
-                    # mathematics we simply cannot check: skipped, no penalty (§3 rule 3).
-                    entry["status"] = "skipped"
-                    entry["reason"] = f"undeclared_symbol: {str(e)[:120]}"
-                    undeclared |= _undeclared_names(st.claim, step_ns)
-                    n_skip += 1
-                    per_step.append(entry)
-                    continue
+                    gen = _sequence_closed_form(ctx.ir, ctx, st.claim, step_ns)
+                    if gen is not None:
+                        entry["status"], entry["evidence"] = gen
+                        entry["read_with"] = "task_sequence"
+                        per_step.append(entry)
+                        n_ref += gen[0] == "refuted"
+                        n_ver += gen[0] == "verified"
+                        n_unk += gen[0] == "unknown"
+                        if gen[0] == "refuted" and first_bad is None:
+                            first_bad = idx
+                        continue
+                    names = _undeclared_names(st.claim, step_ns)
+                    fresh_seen |= names
+                    if names and names <= set(defs):
+                        # every solver symbol is defined: the step is read with the definitions (DECISIONS §99)
+                        sub = _with_definitions(st.claim, defs)
+                        try:
+                            claim = _parse_claim(sub, step_ns) if sub is not None else None
+                        except Exception:  # noqa: BLE001 - left unread below
+                            claim = None
+                        if claim is not None:
+                            text, named, read_with = sub, names, "solver_definitions"
+                            sides = _bare_sides(st.claim)
+                            redefines = next((x for x in (sides or ()) if x in defs), None)
+                    if claim is None:
+                        d = _solver_definition(st.claim, names, defs, step_ns)
+                        if d is not None:
+                            # a definition states what the symbol means, it claims nothing: not checked
+                            defs[d[0]] = d[1]
+                            if set(_IDENT.findall(d[1])) & (declared | tied):
+                                tied.add(d[0])
+                            entry["status"] = "skipped"
+                            entry["reason"] = "solver_definition"
+                            entry["defines"] = d[0]
+                            n_skip += 1
+                            per_step.append(entry)
+                            continue
+                    if claim is None:
+                        # The solver named something of its own that no definition reads. Well-formed mathematics
+                        # we cannot check: skipped, and the solution is never CORRECT (STEP_SYMBOLS_UNBOUND).
+                        entry["status"] = "skipped"
+                        entry["reason"] = f"undeclared_symbol: {str(e)[:120]}"
+                        unread.append((entry, st.claim, names, step_ns))
+                        n_skip += 1
+                        per_step.append(entry)
+                        continue
                 entry["read_with"] = read_with
             except Exception as e:  # noqa: BLE001
                 # Not well-formed at all. This is NOT "an unproven step", it is a solution that
@@ -3449,7 +3665,7 @@ def check_steps(ir, solution, ctx: Ctx):
             sb_failed = sandbox_scope.__enter__()
             try:
                 try:
-                    conds = _written_relations(st.claim, step_ns)
+                    conds = _written_relations(text, step_ns)
                     if st.kind == "compute":
                         # the premises: the givens, the variables' constraints, the `eq` claims proved in
                         # this branch and the task's own interval (it binds nothing but bounds the region:
@@ -3463,16 +3679,16 @@ def check_steps(ir, solution, ctx: Ctx):
                                 + [parsed[k] for k in verified
                                    if k in parsed and parsed_cases.get(k, frozenset()) <= my_case_ids]
                                 + list(my_cases))
-                        status, ev = _compute_status(claim, st.claim, pool, ctx, conds)
+                        status, ev = _compute_status(claim, text, pool, ctx, conds)
                         if status == "refuted" and window and ev.get("no_premise_instance"):
                             # the task's interval leaves the premises no instance (a case x < 0 on [0, 2]):
                             # like the eq steps' window, it is dropped and the step checked without it
                             pool = [p for p in pool if p not in window]
-                            status, ev = _compute_status(claim, st.claim, pool, ctx, conds)
+                            status, ev = _compute_status(claim, text, pool, ctx, conds)
                             ev = {**ev, "window_dropped": "no_premise_instance_inside_the_task_interval"}
                         range_premises = pool
 
-                        def recheck(c, pool=pool, conds=conds, text=st.claim):
+                        def recheck(c, pool=pool, conds=conds, text=text):
                             return _compute_status(c, text, pool, ctx, conds)[0]
                     else:
                         # premises: givens + unconditional earlier claims + claims from the same
@@ -3516,8 +3732,8 @@ def check_steps(ir, solution, ctx: Ctx):
                     status, ev = "unknown", {"reason": f"checker_exception: {type(e).__name__}: {str(e)[:120]}"}
                     range_premises, recheck = [], None
                 if status in ("refuted", "verified") and recheck is not None:
-                    status, ev = _both_unit_readings(st.claim, st.kind, step_ns, ctx, status, ev, recheck)
-                if status == "refuted" and _convention_as_written(st.claim, step_ns):
+                    status, ev = _both_unit_readings(text, st.kind, step_ns, ctx, status, ev, recheck)
+                if status == "refuted" and _convention_as_written(text, step_ns):
                     # a closed value of the claim is a convention (Mod(7, -5): -3 floored, 2 Euclidean);
                     # SymPy's reading refutes nothing (part d4a, DECISIONS §80)
                     status, ev = "unknown", {"reason": "claim_value_is_a_convention", "withdrawn": ev}
@@ -3531,10 +3747,10 @@ def check_steps(ir, solution, ctx: Ctx):
                     # = x*sqrt(x) at x = -2, where neither side is real (D4-ADIM-J)
                     status, ev = "unknown", {"reason": "counterexample_where_the_claim_is_undefined", "withdrawn": ev}
                 if status == "refuted" and isinstance(ev, dict) and ev.get("complex_counterexample"):
-                    status, ev = _complex_counterexample_as_written(claim, st.claim, step_ns, st.kind, ctx, status, ev)
+                    status, ev = _complex_counterexample_as_written(claim, text, step_ns, st.kind, ctx, status, ev)
                 why = None
                 if status != "refuted":
-                    written = _undefined_as_written(st.claim, step_ns,
+                    written = _undefined_as_written(text, step_ns,
                                                     unread="unread" if status == "verified" else False)
                     if written:
                         # a text the as-written reading does not take is not read, not undefined (attack on d4f
@@ -3542,7 +3758,7 @@ def check_steps(ir, solution, ctx: Ctx):
                         why = "claim_not_read_as_written" if written == "unread" else "claim_undefined_as_written"
                     else:
                         try:
-                            undefined = _undefined_at_premises(st.claim, step_ns, list(givens) + [
+                            undefined = _undefined_at_premises(text, step_ns, list(givens) + [
                                 parsed[k] for k in parsed if parsed_cases.get(k, frozenset()) <= my_case_ids]
                                 + my_cases, ctx)
                         except Exception:  # noqa: BLE001 - not proved defined
@@ -3554,6 +3770,13 @@ def check_steps(ir, solution, ctx: Ctx):
             finally:
                 _deadline.reset(token)
                 sandbox_scope.__exit__(None, None, None)
+            if redefines is not None and status == "refuted":
+                # `t = 3` after `t = 2`: the symbol may name something new, and its old meaning is no premise
+                # of the new claim. Not a refutation, not read either (DECISIONS §99).
+                status, ev, why = "skipped", {"reason": "redefinition_of_a_solver_symbol", "withdrawn": ev}, None
+                entry["reason"] = "redefinition_of_a_solver_symbol"
+                tied.discard(redefines)
+                unread.append((entry, st.claim, {redefines}, step_ns))
             step_flags.update((ev or {}).get("flags", ()) if isinstance(ev, dict) else ())
             not_run = _check_not_run(status, ev, sb_failed)
             if not_run:
@@ -3570,11 +3793,16 @@ def check_steps(ir, solution, ctx: Ctx):
             entry["status"] = status
             entry["evidence"] = ev
             per_step.append(entry)
+            if named and status == "verified" and set(_IDENT.findall(st.claim)) & declared:
+                tied |= named
+            if entry.get("reason") == "redefinition_of_a_solver_symbol":
+                n_skip += 1                       # neither a refutation nor a premise
+                continue
             # a claim with a unit mark read both ways (`_both_unit_readings`) and not verified under both is no premise
             # under either reading: 'A = 40°' (unknown) joined the pool read as A = 2*pi/9 next to the given A = 40,
             # the pool had no point, and every later step, the wrong 'C = 2*B' too, was left unknown: CORRECT
             # (second audit of the branch, SA2-YO-1)
-            unit_open = status != "verified" and bool(ctx.open_unit_marks(st.claim))
+            unit_open = status != "verified" and bool(ctx.open_unit_marks(text))
             if chosen:
                 # neither refuted nor a premise of the pool; it stands for its symbol until the next choice
                 n_skip += status == "skipped"
@@ -3607,7 +3835,28 @@ def check_steps(ir, solution, ctx: Ctx):
                 parsed_cases[st.id] = my_case_ids
         ev_all = {"steps": per_step, "n_refuted": n_ref, "n_verified": n_ver, "n_unknown": n_unk,
                   "n_skipped": n_skip, "n_malformed": n_malformed, "n_total": len(solution.steps)}
-        unbound = _unbound_symbols(undeclared, ctx.ir, solution)
+        # a step left unread before its symbol was defined is read with the later definition, verify-only: a closed
+        # claim that holds is verified, anything else stays unread (`-3*c = 6` before `c = -2`)
+        unbound = set()
+        for entry, raw, names, ns_ in unread:
+            done = False
+            if entry.get("reason") != "redefinition_of_a_solver_symbol" and names and names <= set(defs):
+                sub = _with_definitions(raw, defs)
+                try:
+                    c_ = _parse_claim(sub, ns_) if sub is not None else None
+                    done = (c_ is not None and _is_relation(c_) and not getattr(c_, "free_symbols", True)
+                            and _holds(c_, {}) is True)
+                except Exception:  # noqa: BLE001
+                    done = False
+            if done:
+                entry["status"], entry["reason"] = "verified", "read_with_a_later_solver_definition"
+                n_skip, n_ver = n_skip - 1, n_ver + 1
+            else:
+                unbound |= names
+        unbound |= fresh_seen - tied
+        ev_all.update({"n_skipped": n_skip, "n_verified": n_ver})
+        if defs:
+            ev_all["solver_definitions"] = sorted(defs)
         if unbound:
             step_flags.add(STEP_SYMBOLS_UNBOUND)
             ev_all["unbound_symbols"] = sorted(unbound)

@@ -1351,3 +1351,25 @@ def test_a_hung_step_keeps_its_output_whether_bytes_or_text(monkeypatch, stdout,
     rc, out = check.run(["x"], "asili", timeout=3)
     assert rc == 124 and out.startswith("started\n") and out.endswith("asili: 3 s içinde bitmedi, durduruldu")
     assert ("warn" in out) == bool(stderr)
+
+
+def test_jobs_runs_the_tests_in_n_processes_and_one_is_the_serial_command(monkeypatch, tmp_path):
+    """--jobs N passes `-n N -p xdist` to pytest and nothing else changes; without it (or with 1)
+    the command is the serial one the gates always ran."""
+    seen = {}
+
+    class Recording(FakeRun):
+        def __call__(self, cmd, label):
+            seen.setdefault(label, cmd)
+            return super().__call__(cmd, label)
+
+    monkeypatch.setattr(check, "REPORTS", tmp_path)
+    for jobs, tail in ((None, []), (1, []), (8, ["-n", "8", "-p", "xdist"])):
+        seen.clear()
+        monkeypatch.setattr(check, "run", Recording(tmp_path))
+        ns = argparse.Namespace(full=False) if jobs is None else argparse.Namespace(full=False, jobs=jobs)
+        assert check._main(ns) == 0
+        base = [check.PY, "-m", "pytest", "tests", "-q", "-rfEs", "-o", "addopts=-p no:cacheprovider"]
+        assert seen["pytest"] == base + tail
+    with pytest.raises(SystemExit):           # not a number: argparse refuses it before anything runs
+        check.main(["--jobs", "x"])

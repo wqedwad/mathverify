@@ -41,7 +41,7 @@ def test_other_vocabulary_is_never_correct():
 
 
 def test_symbol_tied_to_the_ir_keeps_principle_5():
-    # tyt-esf-010 names its own symbol in steps that also name the IR's variable: skipped, no penalty
+    # tyt-esf-010: "-3*c = 6" is read with the later definition "c = -2", and "k = c - 3" ties c (DECISIONS §99)
     ir, sol, _ = split_for_verifier(ITEMS["tyt-esf-010"])
     r = verify(ir, sol)
     assert "step_symbols_unbound" not in r.flags

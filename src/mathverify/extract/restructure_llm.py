@@ -18,7 +18,7 @@ from ..intake.restructure import extract_final_answer
 from ..intake.structured import load_problem_ir, load_solution, SchemaError
 from ..llm import get_client, LLMError
 from ..llm.schemas import SOLUTION_SCHEMA, solution_from_llm
-from ..normalize.parse import build_namespace, parse_answer, parse_relation
+from ..normalize.parse import UndeclaredSymbolError, build_namespace, parse_answer, parse_relation
 from .prompts import RESTRUCTURE_SYSTEM
 from .roundtrip import render_ir
 
@@ -26,12 +26,20 @@ __all__ = ["restructure_solution"]
 
 
 def _sanitize_steps(sol: dict[str, Any], ns) -> tuple[dict[str, Any], list[str]]:
-    """Downgrade unparseable eq/compute claims to notes (never drop them); report what changed."""
+    """Downgrade malformed eq/compute claims to notes (never drop them); report what changed.
+
+    A claim that is well formed but names a symbol of the solver's own (`3*n = 74`, `u = sqrt(x + 4)`) is kept:
+    the step checker reads it through the solver's definitions or leaves it unread, and an unread step forbids
+    CORRECT. Downgrading it to a note hid it from that rule, and path B approved a solution in another vocabulary
+    (design review of 11 Dec 2026, DECISIONS §99).
+    """
     notes = []
     for st in sol.get("steps", []):
         if st.get("kind") in ("eq", "compute") and st.get("claim"):
             try:
                 parse_relation(st["claim"], ns)
+            except UndeclaredSymbolError:
+                continue
             except Exception as e:  # noqa: BLE001
                 notes.append(f"{st['id']}: claim {st['claim']!r} unparseable -> note ({str(e)[:60]})")
                 st["text"] = (st.get("text") or "") + f" [claim: {st['claim']}]"

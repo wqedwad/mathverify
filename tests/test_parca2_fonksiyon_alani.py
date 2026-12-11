@@ -98,11 +98,14 @@ def test_the_comma_domain_no_longer_kills_sandbox_workers():
 
 
 def test_an_order_between_non_expressions_is_not_a_relation():
-    """The root of the crash: parse_relation built x > (0, x) unevaluated. It is refused now."""
+    """The root of the crash: parse_relation built x > (0, x) unevaluated. It is refused now.
+    "x > 0, x < 3", every comma part a relation, reads as their conjunction since DECISIONS §98.8
+    (tyt-kap-020), as it already did in a function's domain; a part that is no relation keeps it unread."""
     ns = dict(_SAFE_NAMES, x=X)
-    for text in ["x > 0, x < 3", "x < 3, 1", "x >= (0, 1)"]:
+    for text in ["x < 3, 1", "x >= (0, 1)", "x, x < 3"]:
         with pytest.raises(ParseError):
             parse_relation(text, ns)
+    assert parse_relation("x > 0, x < 3", ns) == sp.And(sp.Gt(X, 0), sp.Lt(X, 3))
     assert parse_relation("0 < x < 3", ns) == sp.And(sp.Lt(0, X), sp.Lt(X, 3))     # a chain still reads
     assert parse_relation("x != 1", ns) == sp.Ne(X, 1)
 
@@ -251,8 +254,15 @@ def test_a_written_condition_on_a_bound_symbol_restricts_the_domain():
     assert _run(ir, "{a + 4}").verdict == "CORRECT"
 
 
+def test_a_comma_list_of_relations_as_a_constraint_restricts_the_roots():
+    """Read as a conjunction since DECISIONS §98.8; it abstained (constraint_unreadable) before."""
+    ir = _ir({"equation": "x**2 + 1 = 5", "var": "x"}, [{"name": "x", "domain": "real", "constraints": ["x > 0, x < 3"]}])
+    assert _run(ir, "{-2, 2}").verdict == "INCORRECT"
+    assert _run(ir, "{2}").verdict == "CORRECT"
+
+
 @pytest.mark.parametrize("constraint", ["(0, oo)", "x in (0, oo)", "x > 0 and x < 3", "R+", "[0, oo)",
-                                        "x > 0, x < 3", "x > 0 & x < 3"])
+                                        "x > 0 & x < 3"])
 def test_a_constraint_that_does_not_read_as_relations_abstains(constraint):
     """`(0, oo)` read as a tuple and was dropped from the domain: {-2, 2} CORRECT. The others did
     not parse; the domain dropped them and the right {2} was INCORRECT."""
