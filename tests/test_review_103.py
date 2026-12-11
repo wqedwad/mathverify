@@ -343,7 +343,7 @@ def test_the_guard_follows_the_readers_calls():
 @pytest.mark.parametrize("argument", [a.value for a in ArgumentStatus] + [None, "bogus"])
 @pytest.mark.parametrize("stored", ["CORRECT", "UNKNOWN", "INCORRECT", None])
 def test_record_solution_verdict_is_fail_closed(verdict, argument, stored):
-    r = {"verdict": verdict, "argument": argument, "solution_verdict": stored}
+    r = {"verdict": verdict, "argument": argument, "solution_verdict": stored, "argument_gaps": []}
     out = record_solution_verdict(r)
     ok = argument in ("reaches_answer", "claims_verified", "answer_only")
     if verdict == "INCORRECT":

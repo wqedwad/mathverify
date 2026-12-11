@@ -195,16 +195,25 @@ Rules: Mathlib 4 syntax only (`Real.sqrt`, `Real.log`, `Nat.choose`, `Int.gcd`, 
 # Review M5 (DECISIONS §103) tightened it: words that reach `sorryAx` or the evaluator are refused
 # wherever they stand, keywords are refused only as keywords (never as a component of a dotted name:
 # `simp [Nat.def]`, `h.partial`, `Function.Injective.section` are plain lemma names), `open` only
-# for namespaces on a short list, commands at the start of a statement, and every line must stay
-# inside the block (a line less indented than the first one ends it). No Lean runs here: what the
-# screen lets through is still unconfirmed against the REPL (HANDOFF §2).
+# for namespaces on a short list, and every line must stay inside the block (a line less indented
+# than the first one ends it).
+# Review of §103 (DECISIONS §106): the screen reads the proof as Lean's lexer does, not with Python's
+# `\w`. Comments are taken out first (`native /- -/ := true`, `/- x -/ universe u`), string literals
+# are refused, and words are split by Lean's identifier classes (`_lean_tokens`): `sorryᵀ` is `sorry`
+# followed by the transpose notation, `0sorry` and `h.2sorry` a number then `sorry`, `..theorem` the
+# token `..` then a keyword. A command word is refused wherever it stands (`simp universe u`: the tactic
+# block ends at the command keyword and the command runs). The `open` and `set_option` forms are still read
+# by regexes, so each such word the lexer sees must be one the regex sees too. No Lean runs here: what the screen lets
+# through is still unconfirmed against the REPL (HANDOFF §2).
 # Refused wherever they stand, a dotted name included (`Lean.ofReduceBool`, `exact sorryAx _ false`).
 _ALWAYS_WORDS = (
     "sorry", "sorryAx", "admit", "native_decide", "axiom", "bv_decide", "ofReduceBool", "ofReduceNat",
     "trustCompiler", "implemented_by", "skipKernelTC", "addDecl", "addDeclWithoutChecking", "modifyEnv",
     "setEnv", "by_elab", "run_tac", "run_cmd", "run_elab", "run_meta",
+    # §106: the evaluator's other entry points and the compiler's own axioms
+    "reduceBool", "reduceNat", "lcProof", "lcUnreachable",
 )
-# Keywords: refused unless they are a component of a dotted name (preceded by `.`).
+# Keywords: refused unless they are a component of a dotted name (`Foo.def`).
 _FORBIDDEN_WORDS = (
     "extern", "unsafe", "opaque", "partial", "elab", "elab_rules", "macro", "macro_rules",
     "syntax", "notation", "notation3", "infix", "infixl", "infixr", "prefix", "postfix", "attribute",
@@ -216,7 +225,8 @@ _FORBIDDEN_WORDS = (
     # trailing clauses that attach declarations or termination proofs to the theorem itself
     "where", "termination_by", "decreasing_by",
 )
-# Commands: refused at the start of a statement (a line, or after `;`, `·`, `in`).
+# Commands: refused wherever they stand as a word (§106; §103 refused them only at a statement start), except
+# `scoped` right after `open` (`open scoped Real in`, checked by `_open_refused`).
 _COMMAND_WORDS = (
     "alias", "export", "universe", "universes", "variable", "variables", "local", "scoped", "end", "unseal",
     "seal", "proof_wanted", "noncomputable", "private", "protected", "nonrec", "add_decl_doc", "deriving",
@@ -225,14 +235,14 @@ _COMMAND_WORDS = (
     "erase_aesop_rules", "simproc", "dsimproc", "simproc_decl", "dsimproc_decl", "assert_not_exists",
     "assert_not_imported", "register_simp_attr", "initialize_simps_projections", "declare_syntax_cat",
     "add_tactic_doc", "unif_hint", "binder_predicate", "declare_config_elab", "register_label_attr",
+    "prelude", "with_weak_namespace", "suppress_compilation", "unsuppress_compilation",
 )
-_ALWAYS_RE = re.compile(r"(?<!\w)(" + "|".join(_ALWAYS_WORDS) + r")(?!\w)")
-_FORBIDDEN_RE = re.compile(r"(?<![\w.])(" + "|".join(_FORBIDDEN_WORDS) + r")(?!\w)")
+_META_NAMESPACES = frozenset({"Lean", "Meta", "Elab", "IO", "System"})
+# term elaborators written `name%` that run code at elaboration time
+_PERCENT_ELABS = frozenset({"eval", "compile_inductive", "compile_def"})
 _STATEMENT_START = r"(?:^|;|·|(?<![\w.])in(?!\w))[^\S\n]*"
-_COMMAND_RE = re.compile(r"(?m)" + _STATEMENT_START + r"(" + "|".join(_COMMAND_WORDS) + r")(?!\w)")
 _HASH_AT_START_RE = re.compile(r"(?m)" + _STATEMENT_START + r"(#[A-Za-z_]\w*)")
 _ATTRIBUTE_RE = re.compile(r"@\[")
-_META_NS_RE = re.compile(r"\b(Lean|Meta|Elab|IO|System)\.")
 # `open NS ... in` (or `open scoped NS ... in`), the names split by whitespace or newlines, every one
 # rooted in a namespace of this list; any other `open` (a bare one, `hiding`, `renaming`, `(...)`,
 # a metaprogramming namespace such as Lean, Qq, Mathlib.Tactic) is refused.
@@ -245,12 +255,203 @@ _OPEN_OK = frozenset({
 _OPEN_RE = re.compile(r"(?<![\w.])open(?!\w)")
 _OPEN_FORM_RE = re.compile(r"open\s+(?:scoped\s+)?((?:[A-Za-z_][\w.]*\s+)+?)in(?!\w)")
 # `#s` is Mathlib's notation for Finset.card, so a bare `#` stays allowed; the commands are named.
-_HASH_CMD_RE = re.compile(r"#(eval|exit|print|reduce|check|synth|guard_msgs|guard_expr|guard|help|find|"
-                          r"simp|norm_num|conv|lint|where|version|time|count_heartbeats|loogle|"
-                          r"leansearch|explode|widget|html)(?![A-Za-z0-9_])")
-_NATIVE_FLAG_RE = re.compile(r"\+\s*native\b|(?<![\w.])native\s*:=")
+_HASH_COMMANDS = frozenset((
+    "eval|exit|print|reduce|check|synth|guard_msgs|guard_expr|guard|help|find|simp|norm_num|conv|lint|where|"
+    "version|time|count_heartbeats|loogle|leansearch|explode|widget|html|"
+    # §106: elaboration-time runners of Mathlib and Plausible
+    "sample|test|check_failure|min_imports").split("|"))
 _SET_OPTION_RE = re.compile(r"\bset_option\b")
 _SET_OPTION_OK_RE = re.compile(r"\bset_option\s+(maxHeartbeats|maxRecDepth)\s+\d+\s+in\b")
+
+
+def _letter_like(c: str) -> bool:
+    """Lean 4's `isLetterLike` (Init/Meta.lean): Greek except λ, Π, Σ; Coptic; polytonic Greek; the
+    letter-like block (ℝ, ℕ); mathematical script, double-struck and Fraktur letters."""
+    v = ord(c)
+    return ((0x3B1 <= v <= 0x3C9 and v != 0x3BB) or (0x391 <= v <= 0x3A9 and v not in (0x3A0, 0x3A3))
+            or 0x3CA <= v <= 0x3FB or 0x1F00 <= v <= 0x1FFE or 0x2100 <= v <= 0x214F
+            or 0x1D49C <= v <= 0x1D59F)
+
+
+def _subscript_alnum(c: str) -> bool:
+    """Lean 4's `isSubScriptAlnum`: subscript digits and the subscript letters (`h₁`, `xᵢ`)."""
+    v = ord(c)
+    return 0x2080 <= v <= 0x2089 or 0x2090 <= v <= 0x209C or 0x1D62 <= v <= 0x1D6A
+
+
+def _id_first(c: str) -> bool:
+    """Lean's `isIdFirst`: an ASCII letter (Lean's `Char.isAlpha` is ASCII only), `_`, letter-like."""
+    return (c.isascii() and c.isalpha()) or c == "_" or _letter_like(c)
+
+
+def _id_rest(c: str) -> bool:
+    r"""Lean's `isIdRest`, narrowed to fail closed: `!` and `?` (which Lean also takes) are left out, so a
+    forbidden word after them is read as standing alone. A wider class than Lean's would hide a word that
+    Lean reads alone (`sorryᵀ`: Python's `\w` takes `ᵀ`, Lean's lexer does not); a narrower one only
+    refuses more."""
+    return (c.isascii() and c.isalnum()) or c in "_'" or _letter_like(c) or _subscript_alnum(c)
+
+
+_CHAR_LITERAL_RE = re.compile(r"'(?:\\[^\n]{1,8}?|[^'\\\n])'")
+
+
+def _without_comments(proof: str) -> tuple[str | None, bool, str | None]:
+    """(the proof with every comment replaced by spaces and every string literal's content blanked, newlines
+    kept; whether it holds a string literal; None) or (None, False, why it is refused). Lean's comments: `--` to
+    the end of the line, `/- ... -/` nested (doc comments `/--`, `/-!` too). A string literal is refused by the
+    caller (`s!"{sorry}"` runs code), and a `--` inside one is no comment; a character literal is kept as it
+    stands (`'-'` opens no comment)."""
+    out, i, n, strings = [], 0, len(proof), False
+    while i < n:
+        c = proof[i]
+        if c == '"':
+            j = i + 1
+            while j < n and proof[j] != '"':
+                j += 2 if proof[j] == "\\" else 1
+            if j >= n:
+                return None, False, "an unterminated string literal"
+            out.append('"' + "".join("\n" if ch == "\n" else " " for ch in proof[i + 1:j]) + '"')
+            strings, i = True, j + 1
+            continue
+        if c == "'" and not (i and _id_rest(proof[i - 1])):
+            m = _CHAR_LITERAL_RE.match(proof, i)
+            if m:
+                out.append(m.group(0))
+                i = m.end()
+                continue
+        if proof.startswith("--", i):
+            j = proof.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+            continue
+        if proof.startswith("/-", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if proof.startswith("/-", j):
+                    depth, j = depth + 1, j + 2
+                elif proof.startswith("-/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            if depth:
+                return None, False, "an unterminated comment"
+            out.append("".join("\n" if ch == "\n" else " " for ch in proof[i:j]))
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out), strings, None
+
+
+def _lean_tokens(text: str) -> list[tuple[str, Any, int]]:
+    """The proof (comments out) as Lean's lexer splits it, as far as the screen needs: ('ident', [components],
+    start) for an identifier, dotted names joined (`a.b` only where the character after `.` starts an
+    identifier), ('number', text, start), ('hash', name, start) for `#name`, ('sym', char or `..`, start)
+    for anything else. A number takes its digits (and a fraction or exponent), never the letters after it,
+    so `0sorry` is `0` then `sorry`."""
+    toks: list[tuple[str, Any, int]] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c.isspace():
+            i += 1
+            continue
+        if _id_first(c):
+            parts, j = [], i
+            while True:
+                k = j + 1
+                while k < n and _id_rest(text[k]):
+                    k += 1
+                parts.append(text[j:k])
+                if k + 1 < n and text[k] == "." and _id_first(text[k + 1]):
+                    j = k + 1
+                    continue
+                break
+            toks.append(("ident", parts, i))
+            i = k
+            continue
+        if c.isascii() and c.isdigit():
+            m = re.compile(r"0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?") \
+                .match(text, i)
+            toks.append(("number", m.group(0), i))
+            i = m.end()
+            continue
+        if c == "#" and i + 1 < n and _id_first(text[i + 1]):
+            k = i + 2
+            while k < n and _id_rest(text[k]):
+                k += 1
+            toks.append(("hash", text[i + 1:k], i))
+            i = k
+            continue
+        if text.startswith("..", i):
+            toks.append(("sym", "..", i))
+            i += 2
+            continue
+        toks.append(("sym", c, i))
+        i += 1
+    return toks
+
+
+def _token_refused(toks: list) -> str | None:
+    """The first refusal in the order the reasons are reported: a word refused everywhere, a keyword, a
+    metaprogramming namespace, a # command, a command word, an elaboration-time evaluation."""
+    always, forbidden, commands = set(_ALWAYS_WORDS), set(_FORBIDDEN_WORDS), set(_COMMAND_WORDS)
+    idents = [(k, val, pos) for k, (kind, val, pos) in enumerate(toks) if kind == "ident"]
+    for _k, val, _pos in idents:
+        hit = next((p for p in val if p in always), None)
+        if hit:
+            return f"forbidden word `{hit}`"
+    for _k, val, _pos in idents:
+        if len(val) == 1 and val[0] in forbidden:
+            return f"forbidden word `{val[0]}`"
+    for _k, val, _pos in idents:
+        rooted = val[0] == "_root_" and len(val) > 1
+        first = val[1] if rooted else val[0]
+        if first in _META_NAMESPACES and len(val) > (2 if rooted else 1):
+            return f"metaprogramming namespace `{first}.`"
+    for k, (kind, val, _pos) in enumerate(toks):
+        if kind == "hash" and val in _HASH_COMMANDS:
+            return f"a # command `#{val}`"
+        if kind == "sym" and val == "#" and k + 1 < len(toks) and toks[k + 1][0] == "ident" \
+                and len(toks[k + 1][1]) == 1 and toks[k + 1][1][0] in _HASH_COMMANDS:
+            return f"a # command `# {toks[k + 1][1][0]}`"
+    for k, val, _pos in idents:
+        if len(val) == 1 and val[0] in commands:
+            prev = toks[k - 1] if k else None
+            if val[0] == "scoped" and prev is not None and prev[0] == "ident" and prev[1] == ["open"]:
+                continue
+            return f"a command `{val[0]}`"
+    for k, val, pos in idents:
+        nxt = toks[k + 1] if k + 1 < len(toks) else None
+        if len(val) == 1 and val[0] in _PERCENT_ELABS and nxt is not None and nxt[:2] == ("sym", "%") \
+                and nxt[2] == pos + len(val[0]):
+            return f"an elaboration-time evaluation `{val[0]}%`"
+    return None
+
+
+def _native_refused(toks: list, code: str) -> str | None:
+    """Native evaluation: `+native`, a `native := ...` field, or a configuration given other than as a
+    `{ field := value }` structure instance (`(config := ⟨false, true, true, false⟩)`, `(config := .mk ..)`,
+    `(config := c)`: positional fields can set `native`)."""
+    for k, (kind, val, pos) in enumerate(toks):
+        if kind != "ident" or len(val) != 1:
+            continue
+        nxt = toks[k + 1] if k + 1 < len(toks) else None
+        after = toks[k + 2] if k + 2 < len(toks) else None
+        assigns = nxt is not None and nxt[:2] == ("sym", ":") and after is not None \
+            and after[:2] == ("sym", "=") and after[2] == nxt[2] + 1
+        if val[0] == "native":
+            prev = toks[k - 1] if k else None
+            if assigns:
+                return f"native evaluation `{' '.join(code[pos:after[2] + 1].split())}`"
+            if prev is not None and prev[:2] == ("sym", "+"):
+                return f"native evaluation `{''.join(code[prev[2]:pos + 6].split())}`"
+        if val[0] == "config" and assigns:
+            value = toks[k + 3] if k + 3 < len(toks) else None
+            if value is None or value[:2] != ("sym", "{"):
+                return "a configuration not written as `{ field := value }`"
+    return None
 
 
 def _invisible(proof: str) -> str | None:
@@ -280,26 +481,39 @@ def _open_refused(proof: str) -> str | None:
 def screen_model_proof(proof: str) -> tuple[str | None, str | None]:
     """(proof as it will be pasted, None) or (None, reason it is refused).
 
-    A proof with a non-blank line at column 0 is indented by two spaces as a whole, so that every
-    line stays inside the tactic block (the relative indentation, which Lean reads, is kept). A line
-    less indented than the first non-blank one would end the block there: refused."""
+    Read as Lean's lexer reads it (DECISIONS §106): comments out first, then words split by Lean's
+    identifier classes. A proof with a non-blank line at column 0 is indented by two spaces as a whole,
+    so that every line stays inside the tactic block (the relative indentation, which Lean reads, is
+    kept). A line less indented than the first non-blank one would end the block there: refused."""
     if "«" in proof or "»" in proof:                 # «…» quoted names hide keywords
         return None, "quoted names («…») are not allowed"
     bad = _invisible(proof)
     if bad:
         return None, f"a character the screen cannot read as Lean does ({bad})"
-    for rx, what, g in ((_ALWAYS_RE, "forbidden word", 1), (_FORBIDDEN_RE, "forbidden word", 1),
-                        (_META_NS_RE, "metaprogramming namespace", 0), (_HASH_CMD_RE, "a # command", 0),
-                        (_HASH_AT_START_RE, "a # command", 1), (_COMMAND_RE, "a command", 1),
-                        (_ATTRIBUTE_RE, "an attribute", 0), (_NATIVE_FLAG_RE, "native evaluation", 0)):
-        m = rx.search(proof)
-        if m:
-            return None, f"{what} `{' '.join(m.group(g).split())}`"
-    why = _open_refused(proof)
+    code, strings, why = _without_comments(proof)
+    if code is None:
+        return None, why
+    toks = _lean_tokens(code)
+    why = _token_refused(toks) or _native_refused(toks, code)
     if why:
         return None, why
-    n_set = len(_SET_OPTION_RE.findall(proof))
-    if n_set and n_set != len(_SET_OPTION_OK_RE.findall(proof)):
+    if strings:
+        return None, "a string literal"
+    for rx, what, g in ((_HASH_AT_START_RE, "a # command", 1), (_ATTRIBUTE_RE, "an attribute", 0)):
+        m = rx.search(code)
+        if m:
+            return None, f"{what} `{' '.join(m.group(g).split())}`"
+    # the `open` and `set_option` forms are read by regexes over the text: every such word Lean's lexer sees must
+    # be one the regex sees too (`openᵀ`: Python's `\w` takes `ᵀ`, so the regex would not see the `open`)
+    for word, rx in (("open", _OPEN_RE), ("set_option", _SET_OPTION_RE)):
+        lexed = sorted(pos for kind, val, pos in toks if kind == "ident" and val == [word])
+        if lexed != sorted(m.start() for m in rx.finditer(code)):
+            return None, f"a `{word}` the screen cannot read"
+    why = _open_refused(code)
+    if why:
+        return None, why
+    n_set = len(_SET_OPTION_RE.findall(code))
+    if n_set and n_set != len(_SET_OPTION_OK_RE.findall(code)):
         return None, "set_option other than `maxHeartbeats N in` / `maxRecDepth N in`"
     lines = proof.splitlines()
     indents = [len(ln) - len(ln.lstrip(" ")) for ln in lines if ln.strip()]

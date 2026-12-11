@@ -27,14 +27,22 @@ def solution_verdict(r: dict[str, Any]) -> str:
     record's `verdict` is CORRECT, its `argument` is one under which a CORRECT is a solution-level one and its stored
     `solution_verdict` says CORRECT too (the minimum of the stored value and the recomputed one). A stored CORRECT next
     to `verdict` UNKNOWN was counted CORRECT (review A6, DECISIONS §103). INCORRECT stays INCORRECT, as in the result;
-    a record written before P2 (no `argument`, no `solution_verdict`) has no solution-level CORRECT."""
-    from mathverify.types import _SOLUTION_LEVEL_OK
+    a record written before P2 (no `argument`, no `solution_verdict`) has no solution-level CORRECT.
+
+    The recompute also reads `argument_gaps` (review, DECISIONS §106): under a solution-level status the only gaps
+    `verifier.argument_status` writes are `no_claim` (answer_only) and `no_anchor` (claims_verified), so a record
+    whose gaps hold anything else (`steps_not_run`, an unread claim, ...) or are not a list is inconsistent and has no
+    solution-level CORRECT, whatever its stored `argument` and `solution_verdict` say."""
+    from mathverify.types import _SOLUTION_LEVEL_OK, ArgumentGap
     verdict = r.get("verdict")
     if verdict == "INCORRECT":
         return "INCORRECT"
     if verdict != "CORRECT":
         return "UNKNOWN"
     ok = {a.value for a in _SOLUTION_LEVEL_OK}
+    gaps = r.get("argument_gaps")
+    if not isinstance(gaps, list) or not set(gaps) <= {ArgumentGap.NO_CLAIM.value, ArgumentGap.NO_ANCHOR.value}:
+        return "UNKNOWN"
     return "CORRECT" if r.get("argument") in ok and r.get("solution_verdict") == "CORRECT" else "UNKNOWN"
 
 

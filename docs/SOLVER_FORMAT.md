@@ -141,8 +141,10 @@ söyler — `reaches_answer` (her iddia okundu ve doğrulandı, biri cevabı sö
 (her iddia doğrulandı, hiçbiri cevabı söylemiyor), `partly_read` (en az bir iddia okunamadı ya da
 karara bağlanamadı), `answer_only` (okunacak iddia yok), `refuted` (bir adım çürütüldü).
 Nedenleri `argument_gaps` taşır. `solution_verdict`, `verdict` CORRECT ve `argument` `partly_read`
-değilse CORRECT'tir; INCORRECT aynen kalır, öteki her durum UNKNOWN'dır. Çözüm düzeyinde kanıt
-isteyen çağıran (kabul kapısı, çözüm düzeyi ölçüler) `solution_verdict`'i okur. `answer_only`
+değilse CORRECT'tir; INCORRECT aynen kalır, öteki her durum UNKNOWN'dır. Kodda bir kabul kapısı
+yok: `solution_verdict`'i yalnız `harness/metrics.py`'nin çözüm düzeyi anahtarları okur (kayıttaki
+`argument_gaps` ile birlikte, fail-closed); yanlış onay sayıları `verdict` okur (DECISIONS §103,
+§106). Çözüm düzeyinde kanıt isteyen yeni bir çağıran `solution_verdict`'i okumalıdır. `answer_only`
 onaylanabilir ama etiketlidir: o CORRECT yalnız cevabın doğruluğudur.
 
 ### Adım türleri ve deterministik denetim

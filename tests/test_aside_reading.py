@@ -77,12 +77,15 @@ def test_a_reminder_that_only_removes_the_limit_point_is_a_restriction(items):
     assert _summary(r, "r1") == ("CORRECT", ArgumentStatus.REACHES_ANSWER, "CORRECT", "RESTRICT", RESTRICTION)
 
 
-def test_a_one_sided_reminder_on_a_two_sided_limit_is_unread(items):
-    # `x > 2` throws away the left half of a two-sided limit at 2: not implied by the problem
-    r = _run(items, "ayt-lim-001", [_step("r1", "assert", "x > 2")], at=0)
-    assert r.verdict == "CORRECT"
-    assert _entry(r, "r1")["account"] == "ASIDE_UNREAD"
-    assert (r.argument, r.solution_verdict) == (ArgumentStatus.PARTLY_READ, "UNKNOWN")
+def test_a_one_sided_reminder_on_a_two_sided_limit_is_unread_wherever_it_stands(items):
+    # `x > 2` throws away the left half of a two-sided limit at 2: not implied by the problem, but it may be the case
+    # the solver splits on (the right-hand limit). DECISIONS §106 (review of §103): it was unread first and refuted
+    # last (the `eq` reading, after an identity step on x); it is unread at both places
+    for at in (0, None):
+        r = _run(items, "ayt-lim-001", [_step("r1", "assert", "x > 2")], at=at)
+        assert r.verdict == "CORRECT"
+        assert _entry(r, "r1")["account"] == "ASIDE_UNREAD"
+        assert (r.argument, r.solution_verdict) == (ArgumentStatus.PARTLY_READ, "UNKNOWN")
 
 
 def test_a_one_sided_reminder_on_its_own_side_is_a_restriction(items):

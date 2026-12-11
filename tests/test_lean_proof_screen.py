@@ -201,3 +201,146 @@ def test_a_refused_proof_never_reaches_lean_and_its_reason_goes_back_to_the_mode
     assert model_attempts[0]["ok"] is False and "refused before Lean" in model_attempts[0]["errors"][0]
     assert "refused" in seen_errors[1] and "IO." in seen_errors[1]
     assert r["proved"] and r["proof"] == "  nlinarith [sq_nonneg (x - 7)]" and r["source"].startswith("model:")
+
+
+# --- DECISIONS §106 (review M5 residuals): the screen reads Lean tokens, not regex matches over raw text ---
+
+# Each of these got past the §103 screen. Lean's lexer reads `0sorry` as a number then `sorry`, `h.2sorry` as a
+# projection then `sorry`, `sorryᵀ` as one identifier, and a keyword after `..` or mid-line as a keyword.
+BYPASSES_106 = [
+    ('  exact (fun (_ : Nat) (h : False) => h) 0sorry', 'sorry'),
+    ('  exact h.2sorry', 'sorry'),
+    ('  exact sorryᵀ', 'sorry'),
+    ('  exact sorryᶜ', 'sorry'),
+    ('  exact 1admit', 'admit'),
+    ('  exact foo ..def x := 1', 'def'),
+    ('  exact rfl ..macro "a" : term => `(1)', 'macro'),
+    ('  exact rfl ..instance : Foo := ⟨⟩', 'instance'),
+    ('  exact foo ..theorem x : False := by simp', 'theorem'),
+    ('  exact foo 5.theorem x : False := by simp', 'theorem'),
+    ('  exact h.1.def', 'def'),
+    ('  simp universe u', 'universe'),
+    ('  rfl export Lean (reduceBool)', 'export'),
+    ('  trivial variable (h : False)', 'variable'),
+    ('  simp <;> export Lean (reduceBool)', 'export'),
+    ('  (universe u)', 'universe'),
+    ('  exact by universe u', 'universe'),
+    ('  simp /- -/ universe u', 'universe'),
+    ('  simp\n/- x -/ universe u', 'universe'),
+    ('  decide (config := { native /- -/ := true })', 'native'),
+    ('  decide (config := { native\n := true })', 'native'),
+    ('  decide (config := ⟨false, true, true, false⟩)', 'config'),
+    ('  exact (sorryAx _ : _) -- "', 'sorryAx'),
+    ('  exact "sorry".length', 'string'),
+    ('  exact eval% 1', 'eval%'),
+    ('  exact lcProof', 'lcProof'),
+    ('  exact reduceBool foo', 'reduceBool'),
+    ('  simp\n  # eval 1', '#'),
+    ('  exact _root_.sorryAx _', 'sorryAx'),
+    ('  exact Lean.Elab.foo', 'Lean.'),
+    ('  openᵀ Lean in simp', 'open'),
+    ('  set_optionᵀ pp.all true in simp', 'set_option'),
+    ('  simp #sample Nat', '#sample'),
+    ('  simp\n  # test foo', '#'),
+]
+
+# Proofs the old and the new screen must both pass (the §103 review corpus): keywords as parts of dotted
+# names or longer identifiers, `#s` card notation, `in` inside terms, comments.
+PLAIN_CORPUS = [
+    'simp [Nat.def]',
+    'exact h.partial',
+    'exact Function.Injective.section h',
+    'simp [h.macro]',
+    'open Real in\nsimp [Real.sqrt_eq_iff]',
+    'open scoped BigOperators Real in simp',
+    'open Real\n  Nat in\n  simp',
+    'norm_num',
+    'nlinarith [sq_nonneg (x - 1), sq_nonneg (x + 1)]',
+    'rcases h with ⟨x, hx⟩\n· simp [hx]\n· exact absurd hx (by decide)',
+    'calc a = b := by ring\n  _ = c := by simp',
+    'simp [Finset.card_range]\nshow #s = 3\nrfl',
+    'have := fun x => x\nsimp at this',
+    'intro x hx\nexact hx',
+    'exact h.end',
+    'simp [intersection_comm]',
+    'simp [local_foo, universe_bar]',
+    'simp [Finset.sum_congr rfl fun x hx => by simp at hx; omega]',
+    'intro x hx\n  simp at hx',
+    'unfold f\nsimp [definition]',
+    'haveI := inferInstanceAs (Fintype (Fin 3))\nsimp',
+    'exact mod_cast h',
+    '-- reduce to the linear case\nlinarith',
+    'set_option maxHeartbeats 400000 in\nnlinarith [h]',
+    'decide',
+    'field_simp\nring',
+    'simp [h.where]',
+    'exact h.stop',
+    'simp [nonstop]',
+    'classical\nexact foo',
+    'simp [intervalIntegral.integral_const]',
+    'exact localVar',
+    'intro endpoint\nsimp',
+    'open Classical in\nexact foo',
+    'exact (by simp : x ∈ s)',
+    'refine fun i _ => ?_\nsimp',
+    'ext x\nsimp [Set.mem_def]',
+    '    simp\n    ring',
+    'simp\n',
+    'simp\r\nring',
+    'exact (let y := 1; y + x = x + 1 ▸ by ring)',
+    'obtain ⟨x, hx⟩ := h\nexact ⟨x, hx⟩',
+    'simp [h.private]',
+    'rw [Set.image_univ] at h ⊢',
+    'simp only [Finset.mem_range] at hx ⊢\nomega',
+    'simp [Finset.sum_range_succ]\n  -- ∑ i in range n\n  ring',
+    'have : ∑ i in Finset.range 3, i = 3 := by decide\nsimpa using this',
+    'have : ∑ i ∈ Finset.range 3, i = 3 := by decide\nsimpa using this',
+    'simp [include_foo]',
+    'exact h.omit',
+    'exact variableChange h',
+    'have h : (2 : ℝ) > 0 := by norm_num\npositivity',
+    'rw [Real.sqrt_eq_iff_mul_self_eq] <;> norm_num',
+    'exact main_theorem h',
+    'exact Foo.lemma h',
+    'simp [counterexample]',
+    'exact Foo.instance',
+    'simp [important]',
+    'exact h.structure',
+    'exact Module.class',
+    'simp [infix_foo]',
+    'simp [h.native]',
+    'constructor\n· simp\n· intro h\n  simp [h]',
+    'set y := x + 1 with hy\nomega',
+    'conv in x + 1 => rw [add_comm]',
+    'simp at h\nexact h',
+    'rw [foo] at h',
+    'simp [external]',
+    'exact le_of_lt (lt_of_le_of_lt h.1 h.2)',
+    'simp [show #(Finset.range 3) = 3 from rfl]',
+]
+
+
+@pytest.mark.parametrize("proof,needle", BYPASSES_106, ids=[f"{i}" for i in range(len(BYPASSES_106))])
+def test_the_106_bypasses_are_refused(proof, needle):
+    screened, why = P.screen_model_proof(proof)
+    assert screened is None and why, proof
+    # the same proof without its leading indentation is refused too (the screen indents a column-0 proof itself)
+    assert P.screen_model_proof(proof.lstrip(" "))[0] is None
+
+
+@pytest.mark.parametrize("proof", PLAIN_CORPUS)
+def test_the_plain_corpus_passes_the_token_screen(proof):
+    screened, why = P.screen_model_proof(proof)
+    assert why is None and screened is not None, (proof, why)
+
+
+def test_every_ladder_tactic_passes_the_screen():
+    ladders = [P.TACTIC_LADDER, P.IFF_LADDER, P.EQUATION_OF_LADDER, P.INEQ_LADDER, P.MATRIX_LADDER, P.COUNT_LADDER,
+               P.SUM_LADDER, P.INTEGRAL_LADDER, P.EXTREMUM_LADDER]
+    refused = [(t, P.screen_model_proof(t)[1]) for lad in ladders for t in lad if P.screen_model_proof(t)[1]]
+    assert refused == []
+
+
+@pytest.mark.parametrize("text", ["/- never closed", "/- a /- nested -/", "exact \"open"])
+def test_an_unterminated_comment_or_string_is_refused(text):
+    assert P.screen_model_proof("  " + text)[0] is None

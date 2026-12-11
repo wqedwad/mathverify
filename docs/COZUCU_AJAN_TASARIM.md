@@ -283,7 +283,8 @@ Hepsi **[tasarım, denenmedi]**.
   noktalarını arayıp bulan bir arama olur: tek bir çözümde %0 olan yanlış onay, k denemede birikir. Bu yüzden (i) çözücüye
   yalnız çürütülen adımın kimliği ve karşı örnek gider; (ii) yanlış onay ölçütü uyarlanırdır: soru başına bütün denemeler
   içinde herhangi biri yanlış cevaba CORRECT aldıysa soru yanlış onaylıdır; (iii) deneme sayısı (N) raporda her oranın
-  yanında durur; (iv) kabul kapısı `solution_verdict`'i okur, `verdict`'i değil (DECISIONS §101). `argument` ve
+  yanında durur; (iv) kurulacak kabul kapısı `solution_verdict`'i okuyacak, `verdict`'i değil (DECISIONS §101); bugün
+  kodda bir kabul kapısı yok, `solution_verdict`'i yalnız `harness/metrics.py` okur (§103, §106). `argument` ve
   `argument_gaps` çözücüye **hiç** gönderilmez: durum, yazılan bir değerin sertifikalı cevaba eşit olup olmadığını
   (`reaches_answer` / `claims_verified`) ve hangi iddianın okunamadığını söyler, yani tam olarak bir kâhinin vereceği
   bilgidir. `unchecked_claim_refuted` da çözücüye iletilmez; (i)'deki çürütülen adım kimliği yalnız `eq`/`compute`

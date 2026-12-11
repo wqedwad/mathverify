@@ -25,14 +25,16 @@ reddedici, Lean 4 + Mathlib), cevap anahtarı hatta girmez, LLM katmanları kara
 
 ## 2. Durum (3 Kasım 2026; yayın sürümü 25 Kasım; dal 10 Aralık)
 
-**11 Aralık, olumlu kapsam (P2, DECISIONS §101, §103; `14f782c`, inceleme düzeltmeleri §103 commit'lenmedi).** Sonuçta ikinci eksen:
+**11 Aralık, olumlu kapsam (P2, DECISIONS §101, §103, §106; `14f782c`, inceleme düzeltmeleri §103 `58c6cb8`'de; ikinci tur §106 commit'lenmedi).** Sonuçta ikinci eksen:
 `argument` (`reaches_answer`, `claims_verified`, `partly_read`, `answer_only`, `refuted`), `argument_gaps` ve türetilmiş `solution_verdict`
 (`partly_read` ise UNKNOWN). `verdict` 558 çözümde değişmedi; tek karar değişikliği, `note`/`assert`/`conclude`'a yazılmış ve okununca çürüyen iddianın
 `unchecked_claim_refuted` ile UNKNOWN olması. El IR'ıyla 151 CORRECT: 106/28/14/3, `solution_verdict` CORRECT 137. Yanlış yan iddia 828'de 0 kabul.
 Gerçek çözücü çıktısında (K4, 278) `verdict` CORRECT 274, `solution_verdict` CORRECT 193 (yan iddia okuması §101.9 ile 133 → 196, inceleme §103
 ile 196 → 193). Kodda kabul kapısı yok: `solution_verdict`'i yalnız `harness/metrics.py`'nin çözüm düzeyi anahtarları okur; yanlış onay sayıları
-(`run_solver`, `run_p1`/`run_stage`) `verdict` okur (§103, §101.8 (a)'nın düzeltmesi). Lean model ispatı ekranı sıkılaştırıldı (§103 M5); Lean'li
-REPL'de doğrulanmadı. Hata enjeksiyonu: `python -m harness.argument_fuzz`.
+(`run_solver`, `run_p1`, `run_stage` → `run_f3`) `verdict` okur (§103, §101.8 (a)'nın düzeltmesi). Lean model ispatı ekranı sıkılaştırıldı (§103 M5), §106'da Lean'in sözlük
+çözümleyicisi düzeyinde okuyor; Lean'li REPL'de doğrulanmadı. §105'in kapı koşulu (M3 varyantı, `I` kapsamı) §106'da kapandı: iki yönlü tanım,
+demet ve üyelik bağlamaları çatışma denetiminde, karmaşık öncül karşı örneği korumuyor, limit değişkenindeki hatırlatma konumdan bağımsız;
+558 çözümde ve hata enjeksiyonunda değişim 0. Hata enjeksiyonu: `python -m harness.argument_fuzz`.
 
 **10 Aralık dalı (`claude/mathverify-v20a-ve-f3f4`, DECISIONS §95).** V20 (a)'nın beş yanlış onayı ve kilometre taşı panelinin aynı sınıflarda bulduğu
 yenileri kapandı (süreksiz fonksiyonda ekstremum, kuşku sözcükleri, radyan/derece, tanım kümesi öneki, arg); süreklilik listeleri tek modülde

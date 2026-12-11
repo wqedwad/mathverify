@@ -1698,41 +1698,57 @@ def _set_counterexample(claim, premises: list, v, ctx: Ctx) -> tuple[dict | None
 
 def _real_instance(premises: list, point: dict, ctx: Ctx) -> bool:
     """Whether `point` is an instance of the premises as statements about REAL values (review M1, DECISIONS §103):
-    every side of every premise relation is real there. A premise holds at a point only as the real statement the
-    problem makes: `x*log(x) = log(x)/(1/x)` "holds" at x = -1 as the complex equality -i*pi = -i*pi, and the right
-    reminder `x > 0` was refuted there. Only for variables of a real domain (a complex one takes complex values); a
-    side whose reality is not decided is no instance (no refutation rests on it)."""
+    no premise is undefined as a real statement BECAUSE of the point. A premise holds at a point only as the
+    statement the problem makes: `x*log(x) = log(x)/(1/x)` "holds" at x = -1 as the complex equality -i*pi = -i*pi,
+    and the right reminder `x > 0` was refuted there.
+
+    Review of §103 (DECISIONS §106): what disqualifies is a part of a premise that is real by construction (no `I`
+    in it) and that the point takes out of the reals (log or an even root of a negative, a division by zero, asin(2),
+    ...), or whose reality there is not decided. A premise that is complex by construction (`(a + b*I)*(1 - I) =
+    3 + I` with real a, b) is a statement about complex numbers that real points satisfy or not: its sides are not
+    real, and the §103 rule ("every side real") discarded every counterexample under such a given, so `a = 2` and
+    `(a + b)**2 = a**2 + b**2` were no longer refuted. Only for variables of a real domain (a complex one takes
+    complex values)."""
     try:
         if any(not (ctx.domain_for(v) if v.name in ctx.ns else S.Reals).is_subset(S.Reals) for v in point):
             return True
     except Exception:  # noqa: BLE001 - the domain not read: the real reading, the stricter one
         pass
+    names = set(point)
 
-    def sides(p):
-        if isinstance(p, (And, Or)):
+    def relations(p):
+        if isinstance(p, (And, Or, sp.Not)):
             for a in p.args:
-                yield from sides(a)
+                yield from relations(a)
         elif isinstance(p, sp.core.relational.Relational):
-            yield p.lhs
-            yield p.rhs
+            yield p
 
     for p in premises:
-        for e in sides(p):
-            try:
-                v = e.subs(point, simultaneous=True)
-            except Exception:  # noqa: BLE001
-                return False
-            if not isinstance(v, sp.Expr) or v.free_symbols:
-                continue                                  # not a number here: the premise's own check decides
-            r = v.is_extended_real
-            if r is None:
-                try:
-                    n = v.evalf(30)
-                    r = bool(n.is_real) if n.is_number else None
-                except Exception:  # noqa: BLE001
-                    r = None
-            if r is not True:
-                return False
+        for rel in relations(p):
+            for side in (rel.lhs, rel.rhs):
+                if not isinstance(side, sp.Basic):
+                    continue
+                for node in sp.preorder_traversal(side):
+                    if not isinstance(node, sp.Expr) or node.is_Atom or not (node.free_symbols & names) \
+                            or node.has(sp.I):
+                        continue                  # a constant, or a part complex by construction: not the point's
+                    try:
+                        v = node.subs(point, simultaneous=True)
+                    except Exception:  # noqa: BLE001
+                        return False
+                    if not isinstance(v, sp.Expr) or v.free_symbols:
+                        continue                  # not a number here: the premise's own check decides
+                    r = v.is_extended_real
+                    if r is True and v.is_finite is False:
+                        r = False                 # oo: a division by zero read as a limit is no real value
+                    if r is None:
+                        try:
+                            n = v.evalf(30)
+                            r = bool(n.is_real) if n.is_number else None
+                        except Exception:  # noqa: BLE001
+                            r = None
+                    if r is not True:
+                        return False
     return True
 
 
@@ -2200,26 +2216,41 @@ def _is_reminder(c) -> bool:
 
 
 def _reminder_reading(cond, var, domain, window: list, natural: list | None, point, side,
-                      written: list = ()) -> str | None:
-    """Sandboxed (it solves): how the reminder `cond`, on `var` alone, stands to the task (DECISIONS §101.9).
+                      written: list = ()):
+    """Sandboxed (it solves): how the reminder `cond`, on `var` alone, stands to the task (DECISIONS §101.9, §106).
 
     'entailed': it holds at every point of the region the IR declares for `var` (its domain, `Ctx.domain_for`, cut to
-    the task's interval `window`), and that region is not empty: a consequence of the IR, like a verified `eq` step.
+    the task's interval and the step's case assumptions on `var`, `window`), and that region is not empty: a
+    consequence of the IR, like a verified `eq` step.
     'restriction': `natural` (the definedness conditions of the task's operand, as written) is given, and inside that
     region the reminder fails only where the operand has no value (`point` None); for a limit at `point` (from `side`,
     '+', '-' or None for both) it fails at no point of the operand's domain near `point`, and the points it keeps still
-    approach `point` (a restriction that empties the neighbourhood restricts nothing the limit reads: vacuous, not
-    read). `written`: the conditions under which the reminder, read as written, has a value (`_written_relations`);
-    it holds only where they do (principle 12: SymPy's solution set of `1/x != 0` is all of ℝ, 0 included, where the
-    text has no value). None otherwise; a set that is not solved exactly decides nothing (`Ctx.condition_set`)."""
+    approach `point`.
+    ('refuted', value): `natural` is given (the variable is the one the task's own operator binds) and the reminder
+    keeps NO point the task reads its variable at: for a limit, on no side the limit reads does a point of the
+    operand's domain where it holds approach `point` (`x > 5`, `x < 0` for x -> 2; `x > 1` for x -> 0+; `x < 3` for
+    x -> oo); for another operator, it holds at no point of the operand's domain in the declared region. No reading
+    saves it: as a claim it is false where the task reads the variable, and as a case it leaves the task nothing to
+    compute. `value` is a point the task reads where it is false, checked exactly. A reminder that keeps part of what
+    the task reads (`x > 2` for a two-sided limit at 2, `x > 0` for the antiderivative of x**2) may be a case the
+    solver splits on: neither a restriction nor refuted, it stays unread (None). Review of §103 (DECISIONS §106): such
+    reminders went to the `eq` reading, unconstrained before any step on `var` and refuted at an arbitrary point after
+    one, so their reading depended on where they stood.
+    `written`: the conditions under which the reminder, read as written, has a value (`_written_relations`); it holds
+    only where they do (principle 12: SymPy's solution set of `1/x != 0` is all of ℝ, 0 included, where the text has
+    no value), and a point where one fails is no counterexample. None otherwise; a set that is not solved exactly
+    decides nothing (`Ctx.condition_set`)."""
     held = Ctx.condition_set(cond, var)
     if held is None:
         return None
+    defined = S.Reals
     for c in written:
         part = Ctx.condition_set(c, var)
         if part is None:
             return None
-        held = sp.Intersection(held, part)
+        defined = sp.Intersection(defined, part)
+    false_set = sp.Complement(defined, held)          # where the reminder has a value and is false
+    held = sp.Intersection(held, defined)
     region = domain
     for w in window:
         part = Ctx.condition_set(w, var)
@@ -2236,26 +2267,94 @@ def _reminder_reading(cond, var, domain, window: list, natural: list | None, poi
         if part is None:
             return None
         reach = sp.Intersection(reach, part)
+    wrong = sp.Intersection(reach, false_set)          # points the task reads where the reminder is false
+
+    def refuted(candidates):
+        for pt in candidates:
+            got = _reminder_counterexample(cond, var, written, wrong, pt)
+            if got is not None:
+                return "refuted", got
+        return None
+
+    good = sp.Intersection(reach, held)
     if point is None:
-        return "restriction" if reach.is_empty is False and reach.is_subset(held) is True else None
-    bad, good = sp.Complement(reach, held), sp.Intersection(reach, held)
+        if reach.is_empty is False and reach.is_subset(held) is True:
+            return "restriction"
+        return refuted(_set_samples(wrong)) if good.is_empty is True else None
+    bad = sp.Complement(reach, held)
     if point in (sp.oo, -sp.oo):
         up = point == sp.oo
         far = (lambda s_: s_.sup) if up else (lambda s_: s_.inf)
         bad_ok = bad.is_empty is True or sp.sympify(far(bad)).is_finite is True
-        return "restriction" if bad_ok and good.is_empty is False and far(good) == point else None
+        if bad_ok and good.is_empty is False and far(good) == point:
+            return "restriction"
+        kept_far = good.is_empty is False and far(good) == point
+        if not kept_far and (good.is_empty is True or sp.sympify(far(good)).is_finite is True) \
+                and wrong.is_empty is False and far(wrong) == point:
+            return refuted((1 if up else -1) * sp.Integer(2) ** k for k in range(1, 64))
+        return None
     if not (getattr(point, "is_real", None) and point.is_finite):
         return None
-    approached = False
+    approached, restricts, kept_nowhere, witness_sides = False, True, True, []
     for s_ in (("+", "-") if side not in ("+", "-") else (side,)):
         half = sp.Interval.open(point, sp.oo) if s_ == "+" else sp.Interval.open(-sp.oo, point)
+        sign = 1 if s_ == "+" else -1
         b, g = sp.Intersection(bad, half), sp.Intersection(good, half)
         edge = (lambda x_: x_.inf) if s_ == "+" else (lambda x_: x_.sup)
-        if not (b.is_empty is True or (sp.sympify((edge(b) - point) * (1 if s_ == "+" else -1))).is_positive is True):
-            return None
+        if not (b.is_empty is True or (sp.sympify((edge(b) - point) * sign)).is_positive is True):
+            restricts = False
         if g.is_empty is False and sp.sympify(edge(g) - point).is_zero is True:
             approached = True
-    return "restriction" if approached else None
+        if not (g.is_empty is True or (sp.sympify((edge(g) - point) * sign)).is_positive is True):
+            kept_nowhere = False            # kept points near `point` on this side, or not decided
+        w = sp.Intersection(wrong, half)
+        if w.is_empty is False and sp.sympify(edge(w) - point).is_zero is True:
+            witness_sides.append(sign)
+    if restricts and approached:
+        return "restriction"
+    if kept_nowhere:
+        for sign in witness_sides:
+            got = refuted(point + sign * sp.Rational(1, 2 ** k) for k in range(1, 64))
+            if got is not None:
+                return got
+    return None
+
+
+def _set_samples(s, limit: int = 12):
+    """A few exact points of a set of reals, for a counterexample: a finite set's elements, an interval's midpoint
+    (or a point one past its finite end), the same for each part of a union. Nothing for any other set."""
+    out = []
+    parts = list(s.args) if isinstance(s, sp.Union) else [s]
+    for part in parts:
+        if isinstance(part, sp.FiniteSet):
+            out.extend(list(part.args)[:limit])
+        elif isinstance(part, sp.Interval):
+            a, b = part.start, part.end
+            if a.is_finite and b.is_finite:
+                out.append((a + b) / 2)
+            elif a.is_finite:
+                out.append(a + 1)
+            elif b.is_finite:
+                out.append(b - 1)
+            else:
+                out.append(sp.Integer(0))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _reminder_counterexample(cond, var, written, wrong, pt):
+    """`pt` when it is an exact real point of `wrong` where the reminder is defined as written and false, decided
+    exactly (no tolerance); else None."""
+    try:
+        pt = sp.nsimplify(pt) if isinstance(pt, sp.Float) else sp.sympify(pt)
+        if not (pt.is_real and pt.is_finite) or wrong.contains(pt) is not sp.true:
+            return None
+        if any(sp.sympify(c).subs(var, pt) is not sp.true for c in written):
+            return None
+        return pt if sp.sympify(cond).subs(var, pt) is sp.false else None
+    except Exception:  # noqa: BLE001 - no point decided
+        return None
 
 
 def _condition_value_set(cond, var):
@@ -2289,6 +2388,28 @@ def _bare_sides(text: str) -> tuple[str, str] | None:
     if len(parts) != 2 or parts[1][0] != "=":
         return None
     return parts[0][1].strip(), parts[1][1].strip()
+
+
+def _tuple_parts(text: str) -> list[str] | None:
+    """The top-level comma-separated parts of a parenthesized tuple `(a, b, ...)` (two or more), else None."""
+    t = text.strip()
+    if len(t) < 2 or t[0] != "(" or t[-1] != ")":
+        return None
+    parts, depth, cur = [], 0, []
+    for ch in t[1:-1]:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth < 0:
+                return None             # `(a), (b)`: the outer parentheses close early, no tuple
+        if ch == "," and depth == 0:
+            parts.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur).strip())
+    return parts if depth == 0 and len(parts) >= 2 and all(parts) else None
 
 
 def _solver_definition(text: str, fresh: set, defs: dict[str, str], ns: dict[str, Any]):
@@ -3811,7 +3932,7 @@ def check_steps(ir, solution, ctx: Ctx):
         from_map: dict[str, list[str]] = {s.id: list(s.from_ids) for s in solution.steps}
         read_claims: dict[int, Any] = {}          # entry index -> the claim as read, for the anchor test (P2)
         aside_spent = 0.0                         # seconds spent reading asides: their own budget (P2)
-        aside_bindings: dict[str, list] = {}      # name -> [(entry, value text)] an aside bound it to (review M3)
+        aside_bindings: dict[str, list] = {}      # name -> [(entry, value)] an aside bound it to (review M3, §106)
 
         def case_closure(sid: str) -> list:
             """Case assumptions reachable through the `from` links of step `sid`."""
@@ -4009,10 +4130,17 @@ def check_steps(ir, solution, ctx: Ctx):
 
         def read_reminder(st) -> tuple[str, str, Any] | None:
             """§101.9: (read, reason, claim) of an aside whose claim is a domain reminder (an inequality or `!=`, or a
-            chain of them) on ONE symbol the problem declares, when the `eq` reading left it undecided. `verified` when
-            the region the IR declares for the symbol entails it; RESTRICTION when, for the variable bound by the task's
-            own operator, it excludes only points the task never reads (`_reminder_reading`); a `conclude` is never a
-            restriction. None otherwise: the aside stays unread. Undeclared symbols are never read here."""
+            chain of them) on ONE symbol the problem declares. `verified` when the region the IR declares for the
+            symbol (cut to the step's case assumptions on it) entails it; for the variable bound by the task's own
+            operator, RESTRICTION when it excludes only points the task never reads, `refuted` when it is false at a
+            point the task reads (`_reminder_reading`), and otherwise undecided; a `conclude` is never a restriction.
+            None otherwise: the aside goes to the `eq` reading. Undeclared symbols are never read here.
+
+            Review of §103 (DECISIONS §106): the reading of a reminder on the bound variable is final here. The `eq`
+            reading judged it by the premise pool, and the pool's steps on the bound variable are identities that
+            constrain nothing: before any of them the variable was unconstrained (undecided), after one it was refuted
+            at an arbitrary point, so `x > 5` for x -> 2 was undecided first and refuted last. The region the task
+            reads its variable at is fixed by the IR alone, whatever stands before the reminder."""
             try:
                 claim = _parse_claim(st.claim, ctx.ns)
             except Exception:  # noqa: BLE001 - an undeclared symbol or a malformed text: no reminder about the problem
@@ -4023,8 +4151,13 @@ def check_steps(ir, solution, ctx: Ctx):
             if ctx.ns.get(var.name) is not var:
                 return None
             p = ir.task.params or {}
+            bound = ir.task.kind in _BOUND_OPERAND and ctx.ns.get(p.get("var", "x")) is var
+            undecided = ("undecided", "reminder_on_the_bound_variable_undecided", None) if bound else None
+            cases = case_closure(st.id)
+            if any(not isinstance(c, sp.Basic) or getattr(c, "free_symbols", set()) - {var} for c in cases):
+                return undecided            # a case on other symbols: the region is not the IR's alone
             natural, point, side = None, None, None
-            if st.kind != "conclude" and ir.task.kind in _BOUND_OPERAND and ctx.ns.get(p.get("var", "x")) is var:
+            if bound:
                 from ..certify.domain import written_definedness
                 src = p.get(_BOUND_OPERAND[ir.task.kind])
                 if isinstance(src, str):
@@ -4036,14 +4169,19 @@ def check_steps(ir, solution, ctx: Ctx):
                     side = p.get("side") if p.get("side") in ("+", "-") else None
             written = _written_relations(st.claim, ctx.ns)
             if any(getattr(c, "free_symbols", set()) - {var} for c in written):
-                return None
+                return undecided
             r = sb_run("mathverify.steps.deterministic:_reminder_reading", claim, var, ctx.domain_for(var),
-                       [w for w in window if w.free_symbols == {var}], natural, point, side, written,
+                       [w for w in window if w.free_symbols == {var}] + list(cases), natural, point, side, written,
                        timeout=ctx.timeout)
             if not r.ok or r.value is None:
-                return None
+                return undecided
             if r.value == "entailed":
                 return "verified", "reminder_entailed_by_the_declared_domain", claim
+            if isinstance(r.value, tuple) and r.value[0] == "refuted":
+                where = "near_the_limit_point" if point is not None else "on_the_operand_domain"
+                return "refuted", f"reminder_false_{where}: {var} = {r.value[1]}", claim
+            if st.kind == "conclude":
+                return undecided
             return (RESTRICTION, "reminder_holds_near_the_limit_point" if point is not None
                     else "reminder_implied_by_the_operand_domain", None)
 
@@ -4057,16 +4195,40 @@ def check_steps(ir, solution, ctx: Ctx):
                 return True
             return not isinstance(v, sp.Basic)
 
-        def aside_binding(text: str) -> tuple[str, str] | None:
-            """Review M3: (name, value text) of an aside `name = value` whose name has no value in the claim namespace
-            (`answer_name`), as a note or a conclusion binds it; None for anything else."""
+        def aside_bindings_of(text: str) -> list[tuple[str, Any]]:
+            """Review M3 (DECISIONS §103, §106): the (name, value) pairs an aside binds, for every form the reader
+            accepts as a definition or as the answer restated. `value` is a text, or ("in", set text) for a
+            membership.
+            - an equation (`_bare_sides`, either orientation, as `_solver_definition` takes it): each side that is a
+              bare name with no value in the claim namespace (`answer_name`) and does not occur on the other side is
+              bound to the other side. `25 = L` binds L as `L = 25` does: §103 recorded only `NAME = value` while the
+              reader accepted both, so `note 25 = L` with `conclude L = 4` reached the answer. `L = K` binds both;
+            - a tuple of such names equated to a tuple of as many parts (`(P, Q) = (1, 1)`, as `restated_value`
+              reads it, either orientation): each name to its part;
+            - a membership `L in S` / `Contains(L, S)` (as `restated_set` reads it): L to ("in", S)."""
             t = str(text or "").strip()
-            if t.count("=") != 1 or any(op in t for op in ("<=", ">=", "!=", "==")):
-                return None
-            lhs, rhs = (x.strip() for x in t.split("="))
-            if not rhs or not re.fullmatch(r"[A-Za-z_]\w*", lhs) or not answer_name(lhs):
-                return None
-            return lhs, rhs
+            m = re.fullmatch(r"Contains\(\s*([A-Za-z_]\w*)\s*,(.*)\)", t, re.S) \
+                or re.fullmatch(r"([A-Za-z_]\w*)\s+in\s+(.+)", t, re.S)
+            if m is not None:
+                return [(m.group(1), ("in", m.group(2).strip()))] if answer_name(m.group(1)) else []
+            sides = _bare_sides(t)
+            if sides is None:
+                return []
+            out = []
+            for alone, other in (sides, sides[::-1]):
+                if not other:
+                    continue
+                if re.fullmatch(r"[A-Za-z_]\w*", alone):
+                    if alone not in _IDENT.findall(other) and answer_name(alone):
+                        out.append((alone, other))
+                    continue
+                names, parts = _tuple_parts(alone), _tuple_parts(other)
+                if names is None or parts is None or len(names) != len(parts):
+                    continue
+                for n, v in zip(names, parts):
+                    if re.fullmatch(r"[A-Za-z_]\w*", n) and n not in _IDENT.findall(v) and answer_name(n):
+                        out.append((n, v))
+            return out
 
         def same_value(a: str, b: str) -> bool:
             """Whether two value texts of one name are shown equal (claim namespace, compared as `states_answer`
@@ -4086,14 +4248,41 @@ def check_steps(ir, solution, ctx: Ctx):
             finally:
                 _deadline.reset(token)
 
+        def same_set(a: str, b: str) -> bool:
+            """Whether two set texts are shown to name one set (claim namespace, bounded); else a conflict."""
+            from ..normalize.parse import parse_set_str
+            if a.replace(" ", "") == b.replace(" ", ""):
+                return True
+            token = _deadline.set(time.monotonic() + _COMPARE_TIMEOUT)
+            try:
+                cns = ctx.claim_ns()
+                x, y = parse_set_str(a, cns), parse_set_str(b, cns)
+                return isinstance(x, sp.Set) and isinstance(y, sp.Set) and equivalent_to(x, y, "set")
+            except _OutOfTime:
+                return False
+            except Exception:  # noqa: BLE001 - not read: not shown equal
+                return False
+            finally:
+                _deadline.reset(token)
+
         def unread_conflicting_bindings() -> None:
-            """Review M3 (DECISIONS §103): a name that asides bind to values not shown equal (`note L = 25`, then
-            `conclude L = 4`), or to a value other than an `eq` step's definition of it, says two things; every such
-            aside is left unread, wherever it stands. Written as `eq` steps the same pair was already unread (the
-            redefinition of a solver symbol), and as a note and a conclusion it reached the answer."""
+            """Review M3 (DECISIONS §103, §106): a name that asides bind to values not shown equal (`note L = 25`, then
+            `conclude L = 4`, or `25 = L`), or to a value other than an `eq` step's definition of it, says two things;
+            every such aside is left unread, wherever it stands. Written as `eq` steps the same pair was already unread
+            (the redefinition of a solver symbol), and as a note and a conclusion it reached the answer.
+            A membership (`conclude T in Interval.open(-2, 7)`, the answer restated) reads T as ranging over the set:
+            next to a value binding of T (`note T = 9`, or `T = 3`, a member) it is a second reading of one name, a
+            conflict unless the set is shown to be that one value; two memberships conflict unless their sets are
+            shown equal."""
             for name, binds in aside_bindings.items():
-                values = [v for _e, v in binds] + ([defs[name]] if name in defs else [])
-                if all(same_value(values[0], v) for v in values[1:]):
+                values = [v for _e, v in binds if isinstance(v, str)] + ([defs[name]] if name in defs else [])
+                sets = [v[1] for _e, v in binds if isinstance(v, tuple)]
+                ok = all(same_value(values[0], v) for v in values[1:]) if values else True
+                if ok and sets:
+                    ok = all(same_set(sets[0], x) for x in sets[1:])
+                    if ok and values:
+                        ok = same_set(sets[0], "{" + values[0] + "}")
+                if ok:
                     continue
                 for e, _v in binds:
                     e["read"], e["read_reason"] = "undecided", "conflicting_bindings_of_a_name"
@@ -4341,9 +4530,8 @@ def check_steps(ir, solution, ctx: Ctx):
                         read, why = "undecided", ("conclusion_contradicts_the_answer" if contradicts_answer(st.claim)
                                                   else "conclusion_is_not_the_answer")
                 if read in ("accepted", "states_the_answer"):
-                    bound = aside_binding(st.claim)
-                    if bound is not None:
-                        aside_bindings.setdefault(bound[0], []).append((entry, bound[1]))
+                    for name, value in aside_bindings_of(st.claim):
+                        aside_bindings.setdefault(name, []).append((entry, value))
             finally:
                 spent = time.monotonic() - t0
                 aside_spent += spent
