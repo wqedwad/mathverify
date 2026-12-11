@@ -340,9 +340,11 @@ bu riski formülün üstüne iter. Hangi etkinin baskın olduğu ölçülmeden b
   düşürür. *Kabul kapısını* döngü hiç sorgulamaz: son aday için bir kez çağrılır ve reddi **kesindir** (yeniden deneme
   yok, çıkış "çözemedim"). Kesin olmazsa kabul kapısı da k kez sorgulanır ve ayrım anlamını yitirir.
 - **E2, kabul kapısında bağımsız IR.** Kabul kapısı IR'ı soru metninden farklı bir istemle (mümkünse başka bir modelle)
-  yeniden çıkarır ve D2'deki dondurulmuş IR'la karşılaştırır. Kanonik özetler (D2) farklıysa çıkış "çözemedim
-  (biçimselleştirme belirsiz)"dir; bu, ek çekirdek koşusu gerektirmeyen bir çekimser kalma işaretidir. Gerekçe: aşama
-  2'deki tek yanlış onayın kökü IR ve adım bağlamaydı (DECISIONS §99).
+  yeniden çıkarır ve D2'deki dondurulmuş IR'la karşılaştırır. Karşılaştırma ham özetle değil `harness/align.py`'nin
+  eşlemesiyle yapılır: ham özet yalnız değişken adları farklı olan doğru çıkarımlarda da ayrışır (aşama 2'de 14 kayıt ad
+  farkı taşıyordu) ve gereksiz çekimserlik üretir. Eşleme `unique` değilse çıkış "çözemedim (biçimselleştirme
+  belirsiz)"dir. Gerekçe: aşama 2'deki tek yanlış onay (`tyt-say-016`) el IR'ıyla çürütülen bir adımın çıkarılmış IR'la
+  okunmadan geçmesiydi; IR adlandırması ile adım bağlama birlikte (DECISIONS §98, §99).
 - **E3, çekirdeği paylaşmayan bir denetim.** İki kapı aynı deterministik çekirdeği paylaşır, yani ortak kör noktaları
   vardır. Kabul kapısına çekirdekten geçmeyen bir denetim eklenir: nihai cevabın, yeniden çıkarılan IR'ın koşullarına
   sayısal yerine konması. Kör noktayı kapatmaz, yalnız daraltır.
@@ -356,7 +358,9 @@ bu riski formülün üstüne iter. Hangi etkinin baskın olduğu ölçülmeden b
   için 299, %0,3 için 998 yanlış çözüm. Bu yüzden üretimden önce verim (soru başına yanlış çözüm oranı) ve maliyet kalan
   bütçeye karşı küçük bir kalibrasyonla tahmin edilir; harcama proje sahibinin onayıyla.
 - **E6, "doğru cevap, yanlış akıl yürütme".** Ne S2a (adım etiketi yok) ne S2b (yalnız SymPy'nin kanıtlayabildiği
-  bozmalar) bu sınıfı ölçer. Etiketi SymPy veremez; insan etiketi gerekir. Önce tanım: kapı **cevabı** mı onaylar,
+  bozmalar) bu sınıfı ölçer. Aşama 2'de gözlenen tek yanlış onay tam bu sınıftandır (`tyt-say-016`: doğru cevap,
+  yanlış `3*n = 74` adımı; DECISIONS §98.2), yani bu sınıf varsayımsal değil, şimdiye dek görülen tek kaçaktır.
+  Etiketi SymPy veremez; insan etiketi gerekir. Önce tanım: kapı **cevabı** mı onaylar,
   **çözümü** mü? Çözüm onaylanıyorsa yanlış adımlı doğru cevap bir yanlış onaydır. Hazır dış aday: ProcessBench (arXiv
   2412.06559; insan etiketli ilk hatalı adım). Yalnız özeti okundu; İngilizce yarışma soruları olduğu ve IR çıkarımı API
   harcaması gerektirdiği için kullanımı ayrı bir maliyet kararıdır.
