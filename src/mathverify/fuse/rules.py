@@ -204,6 +204,12 @@ _MEANING_FLAGS |= {"tuple_target", "multivariable_extremum", "malformed_params"}
 # every admissible solution of the givens (the strict reading of the guarantee): another layer's template picks one
 _MEANING_FLAGS |= {"binomial_convention_region", "target_undefined_somewhere"}
 _NOTE_FLAGS |= {"set_difference_readings_agree"}
+# DECISIONS §113: the IR carries a question form (an aggregate of the target's values, a property of each option) the
+# verifier does not represent, or an aggregate of roots where one is a repeated root (counted once or twice is the
+# question's convention). Both concern what the question asks: meaning; the first also blocks any CORRECT outright, as
+# the certificates would answer another question than the one asked
+_MEANING_FLAGS |= {"question_form_unread", "repeated_root_multiplicity"}
+_BLOCK_POSITIVE_FLAGS |= {"question_form_unread"}
 # the layers of `verifier.verify_layers`: a CORRECT one of them grounds is theirs, whatever the others abstained on
 _DETERMINISTIC_LAYERS = ("certify.", "intake.", "steps.", "mc.", "ir.", "router", "sanity")
 

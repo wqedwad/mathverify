@@ -16,6 +16,8 @@ import time
 import sympy as sp
 
 from .certify import MODULES
+from .certify.value_set import FORM_KEY, QUESTION_FORM_UNREAD
+from .question_form import read_form
 from .certify.base import OPTION_READER, TOLERANCE_WINDOW, decimal_comma, make_ctx, result, unknown, Timer
 from .equiv import answers_equivalent, exact_integer
 from .fuse import fuse
@@ -230,6 +232,12 @@ def _option_and_claim(ir: ProblemIR, solution: Solution, ctx):
             cv = ctx.claimed(solution)
         return ov, cv
     return _option_claim_value(ir, solution, ctx), ctx.claimed(solution)
+
+
+def _option_is_statement(ir: ProblemIR, letter) -> bool:
+    """Is the option `letter` written as a relation ('a > b', 'x = 4'): a statement, not a value (DECISIONS §113)?"""
+    text = (ir.options or {}).get(letter)
+    return isinstance(text, str) and bool(re.search(r"[<>=≤≥≠]", text))
 
 
 def _option_out_of_kind(ov) -> bool:
@@ -1968,6 +1976,32 @@ def _verify_layers(problem_ir: ProblemIR | dict, solution: Solution | dict, seed
         layers.append(unknown("intake.givens", f"{reason}: {what[:3]}", flags=[reason]))
         return layers, clean_flags
 
+    # The question's form (DECISIONS §113): an `evaluate` that asks for an aggregate of the target's values or for a
+    # property of each option ("which of the following CANNOT be a + b") is certified by `certify.value_set`, never by
+    # the single-value certificates (they would answer another question: the unattainable key was refuted as a value,
+    # and a lost "sum of all values" can make a single value look like the answer). A form the IR carries but the
+    # verifier does not represent leaves every option UNKNOWN.
+    form = read_form(problem_ir)
+    if form is not None and form.kind == "unrepresented":
+        layers.append(unknown("intake.question_form", f"question_form_unread: {form.reason}: {form.trace[:120]}",
+                              evidence={"form": form.to_dict()}, flags=[QUESTION_FORM_UNREAD]))
+        return layers, clean_flags
+    if form is not None:
+        ctx.cache[FORM_KEY] = form
+    # an option that is a statement ('a > b') under "which must be true": the letter names it, and the value checks of
+    # a claim below do not apply to it (`certify.value_set` reads the option's text by its letter)
+    if form is not None and form.kind == "property" and ca.payload_source == "option_letter" \
+            and _option_is_statement(problem_ir, ca.option):
+        ctx.cache[OPTION_READER] = lambda letter: _option_claim_value(problem_ir, _lettered(solution, letter), ctx)
+        layers.extend(_certify(problem_ir, solution, ctx, ["certify.value_set"], False))
+        if run_steps and solution.steps:
+            try:
+                layers.append(check_steps(problem_ir, solution, ctx))
+            except Exception as e:  # noqa: BLE001
+                layers.append(unknown("steps.refute", f"layer_exception: {type(e).__name__}: {str(e)[:200]}",
+                                      evidence={"where": _exception_where(e)}, flags=["layer_exception"]))
+        return layers, clean_flags
+
     # The claim itself, read as written, holds a value that is a convention (0**0, C(2, 5), Mod(7, -5)):
     # the parse computed it SymPy's way, and "0**0" for 5**0 was certified like 1 (part d4a). An odd
     # root of a negative number is compared under both readings instead (equiv.conventions).
@@ -2003,10 +2037,14 @@ def _verify_layers(problem_ir: ProblemIR | dict, solution: Solution | dict, seed
     if mc is not None:
         layers.append(mc)
     sn = _sanity(problem_ir, solution, ctx)
+    if sn is not None and form is not None and sn.verdict == "fail":
+        # the IR's `sanity` relations on `ans` were written for an answer whose meaning the form changes (a product of
+        # values, a value that cannot be taken): no refutation from them (DECISIONS §113)
+        sn = withdrawn(sn, "sanity_not_read_under_a_question_form")
     if sn is not None:
         layers.append(sn)
 
-    modules = route(problem_ir)
+    modules = ["certify.value_set"] if form is not None else route(problem_ir)
     if not modules:
         why = DEFERRED_KINDS.get(problem_ir.task.kind, "unknown task kind")
         layers.append(unknown("router", f"unsupported_task_kind:{problem_ir.task.kind} ({why})",

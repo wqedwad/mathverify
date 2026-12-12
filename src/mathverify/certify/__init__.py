@@ -5,7 +5,7 @@ sandbox. A `fail` from a certificate is hard evidence (veto); a `pass` is hard p
 evidence; `unknown` carries no weight.
 """
 from . import (algebra, calculus, counting, domain, extremum, limits, trig, wordproblem, geometry,
-               geometry_numeric, combinatorics, series, linalg)
+               geometry_numeric, combinatorics, series, linalg, value_set)
 
 MODULES = {
     "certify.algebra": algebra,
@@ -22,6 +22,9 @@ MODULES = {
     "certify.combinatorics": combinatorics,
     "certify.series": series,
     "certify.linalg": linalg,
+    # DECISIONS §113: an `evaluate` question that asks about the target's value set (an aggregate, an option property);
+    # chosen by the verifier from the question's form (`mathverify.question_form`), not by the task kind
+    "certify.value_set": value_set,
 }
 
 # the registry keys are layer names ("certify.algebra"), not attribute names: putting them
