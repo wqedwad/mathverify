@@ -962,3 +962,102 @@ kopyasında koşuldu); geri kalanlar orada da geçen kontrol ve sınır testleri
    çürütme: tamlığı kanıtlanamayan sentetik sistemler ve `completeness_uncertified` öğelerinin kayıtlı IR'ları, 0 $.
    (ii) `z3_unsupported` yapılarının kataloğu (4. maddedeki gerekçelerden) ve köprüye eklenmesi. 0 $. (iii) Çöz, sonra
    doğrula: takılan öğelerde çözücünün yazılı adımları adım denetimine girer; tahmini 2–4 $, onaya bağlı.
+
+## §108 — ÖSYM örnekleminin çökmeleri ve z3 köprüsünün boşlukları: sentetik biçimlerle kapatma (12 Aralık 2026; dal `fix107`, taban `ab811c7`; uygulama Opus 5.5).
+
+Kaynak: §107'nin neden tablosu (sorular ve IR'lar depo dışında; burada yalnız biçim). Gerçek öğeler bu ortamda
+koşulamadı; aşağıdaki her karar, aynı biçimde yazılmış sentetik IR'larla `harness.run_p1.verify_options` üzerinden
+(gerçek ölçümün yaptığı gibi, şık şık, yalnız harf) ölçüldü. "Gerçek öğeler düzeldi" denmez; hangi biçimlerin artık
+karar verdiği söylenir.
+
+1. *Çökme 1, `evaluate` (3 öğe), kök neden ölçüldü.* Hipotez doğru: `parse_expr_str("(x, y)")` ve `"x, y"` bir Python
+   `tuple` döndürüyor (`[x, y]` bir `list`); `_verify_evaluate` `target.free_symbols`'ta `AttributeError` ile düşüyordu
+   (`algebra.py:940`, aynı çerçeveler yeniden üretildi). Aynı öğelerde `certify.wordproblem` hedefi `sp.Tuple`'a çevirip
+   z3'e verdiği için "cannot translate Tuple" diyordu; Pi'li öğede hedef bir bileşeninde π taşıyor (z3 π'yi çeviremez).
+   Düzeltme: hedef sıralı bir değerler demeti olduğunda bileşen bileşen doğrulama.
+   - `algebra._verify_evaluate_tuple`: verilen yoksa ve bileşenler kapalıysa her bileşen `answers_equivalent` ile;
+     verilen varsa sistem skaler hedefle aynı yoldan çözülür (`_admissible_solutions`: eski satır içi kod bir yardımcıya
+     taşındı, davranışı değişmedi) ve hedefin her kabul edilebilir çözümde tek bir demet olması istenir. CORRECT yalnız
+     her bileşen kanıtla eşitse; bir bileşen kanıtla farklıysa INCORRECT (demetler farklı); gerisi UNKNOWN.
+   - `wordproblem`: demet hedefi z3'e bileşen bileşen gider (`_eq_rels`: bileşenlerin eşitliklerinin birleşimi,
+     `_ne_rel`: bir bileşenin farklılığı); başka uzunluktaki şık okunmaz.
+   - İddia demet değilse ya da uzunluğu farklıysa (eksik cevap "4", üç değer) karşılaştırılmaz: UNKNOWN
+     (`claim_shape_differs_from_tuple_target`), INCORRECT değil, çünkü şeklin tek dayanağı IR'ın okuması ve yanlış olan
+     IR olabilir. İç içe demet (matris yazımı), serbest sembollü demet (verilensiz), toleranslı demet: gerekçeli UNKNOWN.
+     Skaler hedef ile demet iddia eski yoldan kalır (`matrix_vs_non_matrix`, INCORRECT; davranış değişmedi).
+2. *Çökme 2, `extremum` (1 öğe), kök neden ölçüldü.* Hipotez doğru: `params.var` iki adlı bir liste; `ctx.sym(liste)`
+   `self.ns.get(liste)`'de `TypeError: unhashable type: 'list'` (`base.py:33`). Düzeltme (`extremum._verify_two_variables`):
+   iki gerçel değişken, verilenlerde ve kısıtlarda **tek** denklem, o denklem değişkenlerden birinde sabit ve sıfırdan
+   farklı katsayıyla doğrusal (x + y = 10 → y = 10 − x). Uygun küme {(x, y): g = 0, kısıtlar}, R = {x: yerine konmuş
+   kısıtlar} üzerinde y = h(x) grafiğidir; bu bir eşleme olduğu için f'nin o kümedeki ekstremumu f(x, h(x))'in R'deki
+   ekstremumudur ve mevcut iki yanlı `certify_extremum` (ulaşılır + daha iyisi yok) karar verir. R `exact_solveset` ile
+   kesin çözülür. Kesin, örneklemesiz. Gerekçeli UNKNOWN: üçüncü değişken, argmax/yerel (cevap bir nokta), `interval` ya
+   da `domain_of_discourse` (iki değişkende okunuşu yok), tam sayı/rasyonel/karmaşık değişken, polinom olmayan f ya da
+   koşul (tanımlılık ve gelenekler tek değişken için okunuyor), sıfır ya da iki denklem, doğrusal olmayan denklem
+   (x² + y² = 2), tek aralık olmayan R. Tek elemanlı liste (`["x"]`) eski yola döner; `f` yoksa ya da `var` ad değilse
+   `malformed_params` ile UNKNOWN (önce `KeyError`/`TypeError`).
+   *Reddedilen:* Lagrange çarpanları (ikinci mertebe ve sınır denetimi ayrıca gerekir, ulaşılmayan supremumu yakalamaz),
+   ızgara taraması (kanıt değil), iki değişkenli z3 doğrusal olmayan optimizasyon (`nlsat` optimum vermez).
+3. *z3 köprüsü: ölçülen ilk şey, kapalı alt terimlerin sorun olmadığı.* `log(8, 2)`, `gcd(12, 18)`, `factorial(5)`,
+   `binomial(5, 2)`, `cos(pi/3)` ayrıştırmada zaten tam sayıya/rasyonele iniyor ve köprüden geçiyor (sonda). Gerçek
+   boşluklar: (a) **sembolik** tam sayı argümanlı `factorial`, `binomial`, `gcd`, `lcm`; (b) parametreli
+   `HeldIntegral`; (c) sembolik argümanlı `log`/`exp`/`cos` ve kapalı aşkın sabitler (π, log 3, cos 1, e²).
+   - (a) `wordproblem._enumerate_integer_functions`: değişken tam sayı bildirilmiş ve `Ctx.domain_for`'u sonlu bir
+     tam sayı kümesiyse (hepsi birlikte en çok 2000 nokta), fonksiyon her noktadaki kesin değerinin `Piecewise`'ı olarak
+     yazılır; köprü `Piecewise`'ı hiçbir dalın tutmadığı yerde değersiz okur ve değişken problemde başka değer almaz,
+     yani yeniden yazım kesin. Fonksiyonun müfredat değeri olmayan bir nokta (negatif faktöriyel, 0 ≤ r ≤ n dışında
+     C(n, r), gcd(0, 0)) ya da değişkenin gelenek bölgesi (`Ctx.convention_region`, §80: orada aday ne tutulur ne
+     atılır) boş değilse yazılmaz; z3 eskisi gibi "unsupported" der. C(n, r)'nin yazılı koşulu (`Convention`
+     "binomial") yalnız sayılan her noktada doğruysa `true` olur. Sınırsız değişken (`n!` = 120, n pozitif tam sayı,
+     üst sınır yok): değişmedi, UNKNOWN.
+   - (b) `_z3bridge.polynomial_integral`: integrand her sembolünde polinom ve sınırlar polinomsa (integral değişkeni
+     sınırda değil, iç içe form yok) değer P(b) − P(a), P polinom ilkel. Polinom her yerde sürekli olduğundan temel
+     teorem parametrenin her değerinde geçerli; §80'in "parametreli integralin değeri alınmaz" kuralının gerekçesi
+     (1/t gibi bölgelerde SymPy'nin yanlış parametrik cevabı) burada yok. Gerisi `Unsupported`. Bu, §84'ün kapsama
+     kayıpları listesindeki (9) F9 maddesinin bir kısmını, orada istenen kanıtlanabilir yolla geri alır: yalnız z3'ün
+     okuduğu denklem ve verilenlerde; ifade karşılaştırması (∫₀^a x dx = a²/2, `simplify_expression`) hâlâ UNKNOWN. Tam takımda bunu bir test yakaladı: `test_parca4_parametreli_bicim.py`, ∫₀ˣ t dt = 2 için {−2, 2}'yi
+     UNKNOWN bekliyordu (yalnız kapsama bedeli olarak, yanlış onay olarak değil). Matematik olarak doğru: x²/2 = 2.
+     Durum o listeden çıkarılıp ayrı teste taşındı ({−2, 2} CORRECT, {2} ve {−2, 0, 2} INCORRECT; karar veren
+     `certify.wordproblem`'in `solve_equation` kolu); yerine polinom olmayan ∫₁ˣ dt/t = 1 için {e} UNKNOWN kondu.
+   - (c) değişmedi. *Reddedilen:* sabiti kanıtlı bir aralıkla modellemek (π ∈ (3,14159; 3,14160)). Gevşetme yalnız
+     "unsat" yarısı için sağlam (gevşek sistemde imkânsız olan gerçekte de imkânsız); "claim sat" ve "başka değer sat"
+     gerçek π'de tanık vermez, yani ne CORRECT ne INCORRECT bu yoldan sağlam. Varlık tanığını SymPy'nin kesin
+     çözümünden alıp z3'ün gevşek "unsat"ıyla birleştiren melez yol **tasarım, denenmedi**. Sembolik `log`/`exp`/`cos`
+     için kesin z3 kodlaması yok; bu öğelerde karar `certify.algebra`'dan gelmeli (sonda: `log(x, 2) = 3` algebra ile
+     CORRECT, z3 "unsupported"). Cebirsel irrasyonel kapalı sabit (cos(π/7)) için minimal polinom + kesin yalıtım
+     aralığı kodlaması mümkün ve sağlam, ama gözlenen öğelerde yoktu: yapılmadı.
+4. *Fuse sınıflaması.* Yeni bayraklar `tuple_target`, `multivariable_extremum`, `malformed_params` `_MEANING_FLAGS`'a
+   girdi (IR'ın ne sorduğuna ilişkin; `test_d4_d4j_kalan.py::test_cap_k1_every_emitted_flag_is_classified` onları
+   sınıfsız yakaladı).
+5. *Ölçüm (API'siz).*
+   - Sentetik öğeler (`tests/test_review_108.py`, 28 öğe × 5 şık): `ab811c7`'de 19 öğenin 95 şıkkının hepsi
+     `layer_exception` ile UNKNOWN, 9 z3 öğesinin 45 şıkkının hepsi UNKNOWN. Şimdi anahtar CORRECT olan 14 öğe; her
+     birinde dört çeldirici INCORRECT ya da UNKNOWN (yer değiştirmiş çift, eksik cevap "4", üç bileşen, ondalık yaklaşık
+     √2 dahil). Saldırı öğeleri (eskisi UNKNOWN, saf bir uygulama yanlış CORRECT verirdi): iki çözümlü sistem
+     (x² = 4, y = x + 1), belirsiz sistem (tek denklem iki bilinmeyen), ulaşılmayan supremum (x + y, 2x + y = 10,
+     x, y > 0: beş şık INCORRECT), alttan sınırsız minimum, beş çözümlü gcd(a, 12) = 4, C(n, 2) gelenek noktası (n = 1),
+     iki köklü polinom integrali (a gerçel, a = 2 ve a = −3): hiçbiri CORRECT vermiyor. Hiçbir şıkta `layer_exception`
+     yok.
+   - Evalset answer-only (`run_p1 --extraction hand`, 43 öğe, 215 şık): önce ve sonra C 43/43, çeldirici CORRECT
+     0/172; şık düzeyinde hüküm ya da bayrak değişimi **0/215**.
+   - Evalset 280 (`run_eval --no-adversarial`, el IR'ı ve çözümleriyle): C151/I125/U4, `solution_verdict`
+     C137/I125/U18 iki tarafta aynı; hüküm, güven, ilk kötü adım, `argument`, boşluklar, bayraklar, katmanlar değişimi
+     0; izdeki fark yalnız süreler.
+   - Testler: yeni `tests/test_review_108.py` 36 test; `test_e07_mc_uniqueness_z3.py` +2, `test_e05_extremum_two_sided.py`
+     +1. Hedefli takımlar ve tam takım sayıları aşağıda (madde 7).
+6. *Açık kalan.* (a) Gerçek 6 öğe (3 demet, 1 iki değişkenli ekstremum, 1 `cas_timeout`, z3 öğeleri) bu ortamda
+   koşulamadı; kayıtlı IR'larla `MATHVERIFY_LLM_CACHE=replay` yeniden doğrulaması sahibinin makinesinde yapılmalı.
+   Gerçek iki değişkenli IR'ın biçimi (f anahtarı, değişkenlerin kısıtları, `interval` verilip verilmediği) bilinmiyor:
+   `interval` varsa yine UNKNOWN. (b) `solve_system`'ın 8 s zaman aşımı (`log` içeren öğe) ele alınmadı. (c) Sembolik
+   `log`/`exp`/`cos`, π ve öteki aşkın sabitler z3'te hâlâ `Unsupported`; melez gevşetme tasarımı denenmedi. (d)
+   Sınırsız tam sayı değişkenli `factorial`/`binomial` (n! = 120, n ∈ ℕ) UNKNOWN; tekdüzelikle sınır çıkarmak bir
+   sonraki aday. (e) Demet hedefi yalnız `evaluate`'te; başka görev türlerinde `var` listesi (ör. `solve_equation`)
+   denetlenmedi.
+7. *Testler (bulut, 4 vCPU, Lean'siz).* Hedefli takımlar (istenen yedi dosya ve değişen modülleri anan 40 dosya, ikisi ortak, +
+   `test_review_108.py` + `test_parca4_parametreli_bicim.py`, 47 dosya): ilk koşuda 1 düşüş
+   (`test_cap_k1_every_emitted_flag_is_classified`: yeni üç bayrak sınıfsızdı; madde 4), düzeltmeden sonra
+   **4577 passed / 86 skipped / 0 failed** (338 s). Tam takım (`pytest tests -n 4`, 111 dosya, üç parçada): 3679/4,
+   1311/89, 2366/8 + 1 düşüş (`test_parca4...::test_a_free_parameter_leaves_the_value_undecided[ir3-sol3]`, madde 3(b));
+   test güncellendikten sonra üçüncü parça yeniden: 2370/8. Toplam **7360 passed / 101 skipped / 0 failed**
+   (atlamaların hepsi Lean'siz ortamın ve isteğe bağlı verinin, §106'daki 101 ile aynı sayı). İlk iki parça
+   `test_parca4` değişikliğinden önce koştu; o dosya üçüncü parçada.

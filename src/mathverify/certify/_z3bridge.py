@@ -212,6 +212,12 @@ class _Tr:
                 # C(-2, 2) = 3 and C(2, 5) = 0 are extensions, not the curriculum's (part d4a)
                 raise Unsupported(f"binomial outside 0 <= r <= n: {e}")
             return z3.IntVal(int(e))
+        if type(e).__name__ == "HeldIntegral":
+            # an integral with a parameter, held as its form (normalize.parse.HeldIntegral): its value is taken here
+            # only when the integrand is a polynomial in every symbol and the bounds are polynomials, where the
+            # antiderivative is a polynomial and the fundamental theorem holds for every value of the parameters
+            # (no region where SymPy's parametric answer is wrong, as for 1/t; DECISIONS §108)
+            return self.tr(polynomial_integral(e))
         if e.is_number:
             # an exact rational written another way. `nsimplify(rational=True)` alone is a
             # rounding: it turned π into 314159265358979/100000000000000, so z3 reasoned about a
@@ -230,6 +236,25 @@ class _Tr:
     def _bump(self):
         self.fresh += 1
         return self.fresh
+
+
+def polynomial_integral(e):
+    """The exact value of a one-variable definite Integral whose integrand is a polynomial in all its symbols and whose
+    bounds are polynomials (not naming the integration variable): P(b) - P(a), P the polynomial antiderivative. Any
+    other form raises Unsupported."""
+    if len(e.limits) != 1 or len(e.limits[0]) != 3:
+        raise Unsupported(f"integral not definite in one variable: {e}")
+    t, a, b = e.limits[0]
+    f = e.function
+    syms = sorted(f.free_symbols | a.free_symbols | b.free_symbols | {t}, key=lambda s_: s_.name)
+    if t in a.free_symbols or t in b.free_symbols:
+        raise Unsupported(f"integration variable in a bound: {e}")
+    if any(isinstance(x, sp.Basic) and x.has(sp.Integral, sp.Limit, sp.Sum, sp.Product) for x in (f, a, b)):
+        raise Unsupported(f"nested form in an integral: {e}")
+    if not (f.is_polynomial(*syms) and a.is_polynomial(*syms) and b.is_polynomial(*syms)):
+        raise Unsupported(f"integral of a non-polynomial: {e}")
+    P = sp.Poly(sp.expand(f), t).integrate().as_expr()
+    return sp.expand(P.xreplace({t: b}) - P.xreplace({t: a}))
 
 
 def _model_value(m, zsym):

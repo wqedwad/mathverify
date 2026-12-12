@@ -45,6 +45,29 @@ def _leading_number(text):
         return None
 
 
+def _components(v):
+    """A tuple target's or value's entries (`algebra._scalar_components`), or None for a scalar."""
+    from .algebra import _scalar_components
+    return _scalar_components(v)
+
+
+def _eq_rels(target, value) -> list:
+    """target = value as relations to conjoin: one per component for a tuple (DECISIONS §108)."""
+    tc, vc = _components(target), _components(value)
+    if tc is None:
+        return [Eq(target, value)]
+    if vc is None or len(tc) != len(vc):
+        raise ValueError("tuple shapes differ")
+    return [Eq(a, b) for a, b in zip(tc, vc)]
+
+
+def _ne_rel(target, value):
+    """target != value as one relation: some component differs, for a tuple."""
+    if _components(target) is None:
+        return Ne(target, value)
+    return sp.Or(*[Ne(a, b) for a, b in zip(_components(target), _components(value))])
+
+
 def uniqueness_certificate(givens, target, syms_info: dict[str, str], claimed_value,
                            options: dict[str, Any] | None = None, timeout_ms: int = 4000,
                            unread_carry: bool = False) -> dict[str, Any]:
@@ -54,7 +77,7 @@ def uniqueness_certificate(givens, target, syms_info: dict[str, str], claimed_va
     givens = list(givens)
     # claim
     if claimed_value is not None:
-        st, m = _check(givens, syms_info, [Eq(target, claimed_value)], timeout_ms)
+        st, m = _check(givens, syms_info, _eq_rels(target, claimed_value), timeout_ms)
         if st == "unsupported":
             out["unsupported"] = m
             return out
@@ -65,7 +88,7 @@ def uniqueness_certificate(givens, target, syms_info: dict[str, str], claimed_va
         out["claim_model"] = m if st == "sat" else None
         if st == "unknown":
             out["claim_sat"] = None
-        st2, _ = _check(givens, syms_info, [Ne(target, claimed_value)], timeout_ms)
+        st2, _ = _check(givens, syms_info, [_ne_rel(target, claimed_value)], timeout_ms)
         out["other_unsat"] = (st2 == "unsat") if st2 in ("sat", "unsat") else None
         if st2 == "unsupported":
             out["unsupported"] = _
@@ -76,7 +99,7 @@ def uniqueness_certificate(givens, target, syms_info: dict[str, str], claimed_va
             if val is None:
                 out["option_status"][letter] = "unparsed"
                 continue
-            st, m = _check(givens, syms_info, [Eq(target, val)], timeout_ms)
+            st, m = _check(givens, syms_info, _eq_rels(target, val), timeout_ms)
             out["option_status"][letter] = st
             if st == "sat":
                 out["sat_options"].append(letter)
@@ -129,6 +152,111 @@ def _claim_status(out: dict[str, Any]) -> str:
         if out["other_unsat"] is False:
             return "refuted"
     return out.get("status", "unknown")
+
+
+# an integer function of an integer variable expanded point by point (`_enumerate_integer_functions`)
+_MAX_ENUMERATED_POINTS = 2000
+
+
+def _integer_function_classes():
+    from ..normalize.parse import gcd as _gcd, lcm as _lcm
+    return (sp.factorial, sp.binomial, _gcd, _lcm)
+
+
+def _finite_integer_points(dom) -> list | None:
+    """The points of a finite set of integers, or None (an infinite, symbolic or non-integer set)."""
+    try:
+        if isinstance(dom, sp.Range):
+            if dom.size is S.Infinity or not dom.size.is_finite:
+                return None
+            pts = list(dom)
+        elif isinstance(dom, FiniteSet):
+            pts = list(dom.args)
+        else:
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    if not all(isinstance(q, sp.Integer) for q in pts):
+        return None
+    return sorted(pts)
+
+
+def _point_value(node, point: dict):
+    """The exact integer value of `node` (factorial, binomial, gcd, lcm) at `point`, or None where the curriculum
+    gives it no value (a negative factorial, C(n, r) outside 0 <= r <= n, gcd(0, 0)) or the value is no integer."""
+    args = [a.xreplace(point) for a in node.args]
+    if not all(isinstance(a, sp.Integer) for a in args):
+        return None
+    if isinstance(node, sp.factorial) and args[0] < 0:
+        return None
+    if isinstance(node, sp.binomial) and not 0 <= args[1] <= args[0]:
+        return None
+    if type(node).__name__ == "gcd" and all(a == 0 for a in args):
+        return None
+    v = node.func(*args)
+    return v if isinstance(v, sp.Integer) else None
+
+
+def _enumerate_integer_functions(ctx: Ctx, exprs: list) -> tuple[list | None, dict]:
+    """`exprs` with every factorial, binomial, gcd and lcm of an integer variable written as the Piecewise of its exact
+    values over the variable's finite domain (`Ctx.domain_for`): factorial(n) with n in {1, ..., 6} is 1 at n = 1, 2 at
+    n = 2, ... . Exact: z3 reads a Piecewise as having no value where no branch holds, and the variable takes no
+    other value in the problem. Only when every such variable is declared an integer whose domain is a finite set
+    of at most `_MAX_ENUMERATED_POINTS` points (all of them together), and the function has a value at every point;
+    otherwise (None, why) and z3 keeps reporting the construct unsupported (DECISIONS §108)."""
+    from .domain import Convention
+    classes = _integer_function_classes()
+    nodes, conv = [], []
+    for e in exprs:
+        if isinstance(e, sp.Basic):
+            nodes += [n for n in sp.preorder_traversal(e) if isinstance(n, classes) and n.free_symbols]
+            # the written condition of C(n, r) (`domain.Convention` "binomial"): the operand a natural number
+            conv += [n for n in sp.preorder_traversal(e) if isinstance(n, sp.Contains)
+                     and isinstance(n.args[1], Convention) and n.args[1].kind == "binomial" and n.free_symbols]
+    if not nodes:
+        return list(exprs), {}
+    info = ctx.syms_info()
+    points: dict = {}
+    for n in nodes + conv:
+        for s_ in n.free_symbols:
+            if s_ in points:
+                continue
+            if info.get(s_.name) != "int":
+                return None, {"reason": f"not_an_integer_variable: {s_}"}
+            if ctx.convention_region(s_).is_empty is not True:
+                # a point where a value of the problem is a convention (C(1, 2): 0 or no value) is left out of
+                # `domain_for` and is neither kept nor dropped (DECISIONS §80): no enumeration covers it
+                return None, {"reason": f"convention_points_in_domain: {s_}"}
+            pts = _finite_integer_points(ctx.domain_for(s_))
+            if pts is None:
+                return None, {"reason": f"no_finite_domain: {s_}"}
+            points[s_] = pts
+    import itertools
+    repl: dict = {}
+    total = 0
+    for n in dict.fromkeys(nodes):
+        syms = sorted(n.free_symbols, key=lambda s_: s_.name)
+        branches = []
+        for combo in itertools.product(*[points[s_] for s_ in syms]):
+            total += 1
+            if total > _MAX_ENUMERATED_POINTS:
+                return None, {"reason": "too_many_points"}
+            pt = dict(zip(syms, combo))
+            v = _point_value(n, pt)
+            if v is None:
+                return None, {"reason": f"no_value_at: {n} {pt}"}
+            branches.append((v, sp.And(*[sp.Eq(s_, c, evaluate=False) for s_, c in pt.items()])))
+        repl[n] = sp.Piecewise(*branches)
+    for c in dict.fromkeys(conv):
+        # true at every point of the finite domain (each enumerated function has its value there), or not read
+        syms = sorted(c.free_symbols, key=lambda s_: s_.name)
+        for combo in itertools.product(*[points[s_] for s_ in syms]):
+            v = c.args[0].xreplace(dict(zip(syms, combo)))
+            if not (isinstance(v, sp.Integer) and v >= 0):
+                return None, {"reason": f"binomial_condition_fails_at: {c} {combo}"}
+        repl[c] = sp.true
+    out = [e.xreplace(repl) if isinstance(e, sp.Basic) else e for e in exprs]
+    return out, {"enumerated": {str(s_): f"{len(p_)} points" for s_, p_ in points.items()}}
 
 
 class _DomainUntranslatable(ValueError):
@@ -259,6 +387,13 @@ def verify(ir, solution, ctx: Ctx):
             claimed, err = parse_or_unknown(LAYER, ctx.claimed, solution)
             if err:
                 return err
+            tcomps, ccomps = _components(target), _components(claimed)
+            if isinstance(target, (tuple, list, sp.Tuple)):
+                # an ordered pair asked ('(x, y)'): z3 reads it component by component (DECISIONS §108); a
+                # claim of another shape is not compared (`algebra._verify_evaluate_tuple`)
+                if tcomps is None or ccomps is None or len(tcomps) != len(ccomps):
+                    return unknown(LAYER, "claim_shape_differs_from_tuple_target", flags=["tuple_target"])
+                target, claimed = sp.Tuple(*tcomps), sp.Tuple(*ccomps)
             if isinstance(claimed, sp.Set) or (hasattr(claimed, "free_symbols") and claimed.free_symbols):
                 return unknown(LAYER, "claimed_not_scalar")
             from ..equiv.conventions import odd_root_powers
@@ -276,18 +411,29 @@ def verify(ir, solution, ctx: Ctx):
                         options[letter] = None
                     if options[letter] is not None and odd_root_powers(options[letter]):
                         options[letter] = None          # a convention: not read (see the claim above)
+                    if options[letter] is not None and tcomps is not None:
+                        oc = _components(options[letter])
+                        # an option of another shape is not read (a partial answer '4' for '(x, y)')
+                        options[letter] = sp.Tuple(*oc) if oc is not None and len(oc) == len(tcomps) else None
             try:
                 cons = _constraints(ctx)
             except _DomainUntranslatable as e:
                 return unknown(LAYER, f"domain_of_discourse_not_translatable: {e}")
             # the target must be defined at the solution (1/√a with a = 0 has no value)
             for v in ctx.syms():
-                for c in definedness_conditions(target, v):
-                    if c not in cons:
-                        cons.append(c)
-            carry = bool(options) and any(v is None and _leading_number(ir.options[k]) is not None
+                for part in (tcomps or [target]):
+                    for c in definedness_conditions(part, v):
+                        if c not in cons:
+                            cons.append(c)
+            carry = bool(options) and tcomps is None and any(v is None and _leading_number(ir.options[k]) is not None
                                           and sp.simplify(_leading_number(ir.options[k]) - claimed) == 0
                                           for k, v in options.items())
+            enum, enum_ev = _enumerate_integer_functions(ctx, cons + [target])
+            if enum is not None and enum_ev:
+                cons, target = enum[:-1], enum[-1]
+                ev["integer_functions"] = enum_ev
+            elif enum is None:
+                ev["integer_functions"] = enum_ev
             cert = uniqueness_certificate(cons, target, syms_info, claimed, options, unread_carry=carry)
             ev.update({"target": str(target), "claimed": str(claimed), "constraints": [str(c) for c in cons], "z3": cert})
         else:  # solve_equation: each claimed root sat; all-other unsat (completeness by z3)

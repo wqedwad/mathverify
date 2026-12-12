@@ -195,6 +195,10 @@ _NOTE_FLAGS |= {"roundtrip_same_vendor"}
 # R - A U B written without brackets, read both ways (verifier._verify_set_difference_readings; son-kalkulus second
 # round, YO-K4): the readings disagree, a meaning abstention; they agree, a note
 _MEANING_FLAGS |= {"set_difference_ambiguous"}
+# a tuple target whose claim has another shape or which the route does not read; an extremum over several variables
+# the elimination route does not take (an argmax point, an interval, a second equation); a task's params of the wrong
+# type (DECISIONS §108). Each concerns what the IR asks, so another layer's template would pick a reading: meaning
+_MEANING_FLAGS |= {"tuple_target", "multivariable_extremum", "malformed_params"}
 _NOTE_FLAGS |= {"set_difference_readings_agree"}
 # the layers of `verifier.verify_layers`: a CORRECT one of them grounds is theirs, whatever the others abstained on
 _DETERMINISTIC_LAYERS = ("certify.", "intake.", "steps.", "mc.", "ir.", "router", "sanity")

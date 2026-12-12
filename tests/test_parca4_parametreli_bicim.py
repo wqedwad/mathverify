@@ -159,12 +159,22 @@ def test_a_pinned_parameter_is_read_at_its_value_and_closed_forms_are_unchanged(
     (_simp(I0A, [A, X]), _sol("a**2/2", kind="expression")),
     (_simp("limit(sin(a*x)/x, x, 0)", [A, X]), _sol("a", kind="expression")),
     (_simp("integrate(2*x, x)", [X]), _sol("x**2", kind="expression")),
-    (_ir("solve_equation", {"equation": "integrate(t, (t, 0, x)) = 2", "var": "x"}, [X, T], shape="set"),
-     _sol("{-2, 2}", kind="set")),
+    # a non-polynomial integrand: its parametric value is SymPy's, not taken (∫_1^x dt/t is log(x) only for x > 0)
+    (_ir("solve_equation", {"equation": "integrate(1/t, (t, 1, x)) = 1", "var": "x"}, [X, T], shape="set"),
+     _sol("{E}", kind="set")),
 ])
 def test_a_free_parameter_leaves_the_value_undecided(ir, sol):
     """The coverage this costs (DECISIONS §80): CORRECT on 351f901 through SymPy's parametric value."""
     assert verify(ir, sol).verdict == UNKNOWN
+
+
+@pytest.mark.parametrize("payload,verdict", [("{-2, 2}", CORRECT), ("{2}", INCORRECT), ("{-2, 0, 2}", INCORRECT)])
+def test_a_polynomial_integrand_has_its_exact_value_for_every_parameter(payload, verdict):
+    """Düzeltme (DECISIONS §108): ∫_0^x t dt = 2 was in the list above (UNKNOWN). A polynomial integrand has the
+    polynomial antiderivative P and ∫_a^b = P(b) - P(a) at every value of the parameters (no region where SymPy's
+    parametric answer is wrong); z3 reads it so (`_z3bridge.polynomial_integral`), and {-2, 2} is certified."""
+    ir = _ir("solve_equation", {"equation": "integrate(t, (t, 0, x)) = 2", "var": "x"}, [X, T], shape="set")
+    assert verify(ir, _sol(payload, kind="set")).verdict == verdict
 
 
 def test_a_counterexample_at_a_value_of_the_parameter_still_refutes():

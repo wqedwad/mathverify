@@ -69,3 +69,18 @@ def test_integer_domain_matters():
     givens = [sp.Eq(xx + yy, 5), sp.Eq(xx * yy, 6), xx < yy]
     r = uniqueness_certificate(givens, xx, {"x": "int", "y": "int"}, claimed_value=sp.Integer(2), options=None)
     assert r["status"] == "certified"
+
+
+def test_tuple_target_componentwise():
+    # DECISIONS §108: an ordered pair is one model of both components; a swapped pair or another shape is not read
+    opts = {"A": sp.Tuple(16, 14), "B": sp.Tuple(14, 16), "C": sp.Tuple(16, 16), "D": None, "E": sp.Tuple(15, 15)}
+    r = uniqueness_certificate(GIVENS, sp.Tuple(a, b), SYMS, claimed_value=sp.Tuple(16, 14), options=opts)
+    assert r["status"] == "certified" and r["sat_options"] == ["A"]
+    r = uniqueness_certificate(GIVENS, sp.Tuple(a, b), SYMS, claimed_value=sp.Tuple(14, 16), options=opts)
+    assert r["status"] == "refuted"
+
+
+def test_tuple_target_not_unique_when_one_component_is_free():
+    givens = [sp.Eq(a + b, 30), a > 0, b > 0]
+    r = uniqueness_certificate(givens, sp.Tuple(a, b), SYMS, claimed_value=sp.Tuple(16, 14), options=None)
+    assert r["status"] == "not_unique"

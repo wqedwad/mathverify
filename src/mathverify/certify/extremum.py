@@ -596,6 +596,125 @@ def _conditions_on(ctx: Ctx, var, with_interval: bool, region=None) -> tuple[lis
     return sets, unbound + unread
 
 
+_REAL_DOMAINS = {"real": None, "positive_real": "pos", "nonneg_real": "nonneg"}
+
+
+def _verify_two_variables(ir, solution, ctx: Ctx, t, names, which: str):
+    """`extremum` over two real variables tied by ONE equation of the givens (or of their constraints) that is linear in
+    one of them with a constant nonzero coefficient: x + y = 10 gives y = 10 - x. The feasible set
+    {(x, y): g(x, y) = 0, the constraints} is then the graph of y = h(x) over the set R of x where the substituted
+    constraints hold, so the extremum of f over it is that of f(x, h(x)) over R, which `certify_extremum` decides
+    (two-sided: attained, nothing better). Exact, no sampling: the reduction is a bijection, and R is solved by
+    `exact_solveset`. Everything else abstains with a reason: a third variable, an argmax (a point, not a value), an
+    interval or a domain of discourse (no reading for two variables), an integer, rational or complex variable, a
+    non-polynomial f or relation (definedness and conventions are read for one variable only), no equation or two of
+    them, an equation not linear in a variable with a constant coefficient, an R that is not one interval
+    (DECISIONS §108)."""
+    from .base import parse_or_unknown as _pu
+    p = ir.task.params
+    ev: dict[str, Any] = {"var": [str(v)[:40] for v in names][:4]}
+    if len(names) != 2 or not all(isinstance(v, str) and v.strip() for v in names) or names[0] == names[1]:
+        return unknown(LAYER, "multivariable_extremum_unsupported", t.ms, ev, flags=["multivariable_extremum"])
+    if which not in ("max", "min"):
+        return unknown(LAYER, "multivariable_argument_or_local_unsupported", t.ms, ev, flags=["multivariable_extremum"])
+    if p.get("interval") or ctx.ir.domain_of_discourse:
+        return unknown(LAYER, "multivariable_interval_unsupported", t.ms, ev, flags=["multivariable_extremum"])
+    if not isinstance(p.get("f"), str):
+        return unknown(LAYER, "no_function_to_optimize", t.ms, flags=["malformed_params"])
+    decl = {v.name: v for v in ir.vars}
+    if any(n not in decl for n in names):
+        return unknown(LAYER, "multivariable_variable_not_declared", t.ms, ev, flags=["multivariable_extremum"])
+    if any(decl[n].domain not in _REAL_DOMAINS for n in names):
+        return unknown(LAYER, "multivariable_variable_not_real", t.ms, ev, flags=["multivariable_extremum"])
+    xs = [ctx.sym(n) for n in names]
+    # plain real symbols: a positive symbol would fold `x > 0` to True before it is solved
+    plain = {x_: sp.Symbol(f"_mv{i}", real=True) for i, x_ in enumerate(xs)}
+    f, err = _pu(LAYER, ctx.expr, p["f"])
+    if err:
+        return err
+    rels: list = []
+    srcs = list(ir.givens) + [c for n in names for c in decl[n].constraints]
+    for src in srcs:
+        r, err = _pu(LAYER, ctx.rel, src)
+        if err:
+            return err
+        rels.append(r)
+    for x_, n in zip(xs, names):
+        kind = _REAL_DOMAINS[decl[n].domain]
+        if kind == "pos":
+            rels.append(sp.Gt(x_, 0, evaluate=False))
+        elif kind == "nonneg":
+            rels.append(sp.Ge(x_, 0, evaluate=False))
+    f = f.xreplace(plain) if isinstance(f, sp.Basic) else f
+    rels = [r.xreplace(plain) if isinstance(r, sp.Basic) else r for r in rels]
+    ps = list(plain.values())
+    allowed = set(ps)
+    if not isinstance(f, sp.Expr) or (f.free_symbols - allowed) or not f.is_polynomial(*ps):
+        return unknown(LAYER, "multivariable_function_not_a_polynomial_in_the_variables", t.ms, ev,
+                       flags=["multivariable_extremum"])
+    eqs, ineqs = [], []
+    for r in rels:
+        if r is sp.true:
+            continue
+        if not isinstance(r, sp.core.relational.Relational) or isinstance(r, sp.Ne) or (r.free_symbols - allowed) \
+                or not (r.lhs - r.rhs).is_polynomial(*ps):
+            return unknown(LAYER, "multivariable_condition_unsupported", t.ms, {**ev, "condition": str(r)[:120]},
+                           flags=["multivariable_extremum"])
+        (eqs if isinstance(r, sp.Eq) else ineqs).append(r)
+    if len(eqs) != 1:
+        return unknown(LAYER, f"multivariable_needs_one_equation_has_{len(eqs)}", t.ms, ev,
+                       flags=["multivariable_extremum"])
+    g = sp.expand(eqs[0].lhs - eqs[0].rhs)
+    elim = None
+    for u in reversed(ps):                        # y = h(x) first, as the variables are listed
+        w = ps[0] if u is ps[1] else ps[1]
+        pg = sp.Poly(g, u)
+        if pg.degree() == 1:
+            a = pg.coeff_monomial(u)
+            if a.is_number and a.is_zero is False:
+                elim = (u, w, sp.expand(-(g - a * u) / a))
+                break
+    if elim is None:
+        return unknown(LAYER, "multivariable_equation_not_linear_in_a_variable", t.ms, {**ev, "equation": str(eqs[0])},
+                       flags=["multivariable_extremum"])
+    u, w, h = elim
+    F = sp.expand(f.xreplace({u: h}))
+    region: sp.Set = S.Reals
+    for r in ineqs:
+        rr = r.func(sp.expand(r.lhs.xreplace({u: h}) - r.rhs.xreplace({u: h})), 0)
+        if rr is sp.true:
+            continue
+        if rr is sp.false:
+            region = S.EmptySet
+            break
+        try:
+            sol = exact_solveset(rr, w, S.Reals)
+        except Exception:  # noqa: BLE001
+            return unknown(LAYER, "condition_unsolved", t.ms, ev)
+        if isinstance(sol, ConditionSet) or sol.has(ConditionSet):
+            return unknown(LAYER, "condition_unsolved", t.ms, ev)
+        region = sp.Intersection(region, sol)
+    ev.update({"reduced_f": str(F), "eliminated": f"{u} = {h}", "region": str(region)})
+    if region is S.EmptySet or region.is_empty is True:
+        return unknown(LAYER, "interval_empty_under_the_conditions", t.ms, ev)
+    if not isinstance(region, Interval):
+        return unknown(LAYER, "multivariable_region_not_one_interval", t.ms, ev, flags=["multivariable_extremum"])
+    claimed, err = _pu(LAYER, ctx.claimed, solution)
+    if err:
+        return err
+    if isinstance(claimed, sp.Set) or not getattr(claimed, "is_number", False):
+        return unknown(LAYER, "claim_is_not_a_number", t.ms, ev)
+    ok, cev = certify_extremum(F, w, region, which, claimed, timeout=ctx.timeout)
+    ev.update(cev)
+    ev["method"] = "two_variables_by_elimination"
+    if ok is True:
+        return result(LAYER, "pass", 0.99, True, ev, t.ms, primary=True)
+    if ok is False:
+        return result(LAYER, "fail", 0.99, True, ev, t.ms, primary=True)
+    return unknown(LAYER, ev.get("reason", "undecided"), t.ms, ev)
+
+
+
 def verify(ir, solution, ctx: Ctx):
     """Task `extremum`: params {"f": str, "var": str, "interval": str,
     "which": max|min|argmax|argmin|local_max|local_min|local_argmax|local_argmin}."""
@@ -607,7 +726,18 @@ def verify(ir, solution, ctx: Ctx):
         if which not in WHICH:
             # "maximum" used to fall through to the argmin branch (audit of 25 Sep 2026)
             return unknown(LAYER, f"unknown_which:{which}")
-        var = ctx.sym(p.get("var", "x"))
+        raw_var = p.get("var", "x")
+        if isinstance(raw_var, (list, tuple)) and len(raw_var) == 1:
+            raw_var = raw_var[0]
+        if isinstance(raw_var, (list, tuple)):
+            # several variables (maximise x*y under x + y = 10): `ctx.sym` took the list as a name and the layer
+            # crashed (DECISIONS §108)
+            return _verify_two_variables(ir, solution, ctx, t, raw_var, which)
+        if not isinstance(raw_var, str) or not raw_var.strip():
+            return unknown(LAYER, "malformed_variable", t.ms, {"var": str(raw_var)[:80]}, flags=["malformed_params"])
+        if not isinstance(p.get("f"), str):
+            return unknown(LAYER, "no_function_to_optimize", t.ms, flags=["malformed_params"])
+        var = ctx.sym(raw_var)
         if getattr(var, "is_integer", None):
             # the certificate ranges over a real interval: with n a positive integer the maximum of
             # -(n - 3/2)**2 on [0, 3] was certified 0 (the integers give -1/4), 30 Sep 2026

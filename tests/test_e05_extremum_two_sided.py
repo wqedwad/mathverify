@@ -53,3 +53,12 @@ def test_argument_of_extremum():
     assert ok is True
     ok, ev = certify_extremum(f, x, Interval(-2, 3), "argmin", -2)
     assert ok is not True  # min is attained at both -2 and 1; single arg claim incomplete
+
+
+def test_reduced_two_variable_problem_is_the_one_variable_certificate():
+    # DECISIONS §108: max x*y under x + y = 10, x, y > 0 is max x*(10 - x) on (0, 10); the supremum of 10 - x on
+    # (0, 5) (x + y under 2x + y = 10) is not attained, so no claim is a maximum
+    ok, _ = certify_extremum(x * (10 - x), x, Interval.open(0, 10), "max", 25)
+    assert ok is True
+    ok, _ = certify_extremum(10 - x, x, Interval.open(0, 5), "max", 10)
+    assert ok is False

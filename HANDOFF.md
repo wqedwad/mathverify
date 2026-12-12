@@ -25,7 +25,7 @@ reddedici, Lean 4 + Mathlib), cevap anahtarı hatta girmez, LLM katmanları kara
 
 ## 2. Durum (3 Kasım 2026; yayın sürümü 25 Kasım; dal 10 Aralık)
 
-**11 Aralık, olumlu kapsam (P2, DECISIONS §101, §103, §106; `14f782c`, inceleme düzeltmeleri §103 `58c6cb8`'de; ikinci tur §106 commit'lenmedi).** Sonuçta ikinci eksen:
+**11 Aralık, olumlu kapsam (P2, DECISIONS §101, §103, §106; `14f782c`, inceleme düzeltmeleri §103 `58c6cb8`'de; ikinci tur §106 `9a63534`'te).** Sonuçta ikinci eksen:
 `argument` (`reaches_answer`, `claims_verified`, `partly_read`, `answer_only`, `refuted`), `argument_gaps` ve türetilmiş `solution_verdict`
 (`partly_read` ise UNKNOWN). `verdict` 558 çözümde değişmedi; tek karar değişikliği, `note`/`assert`/`conclude`'a yazılmış ve okununca çürüyen iddianın
 `unchecked_claim_refuted` ile UNKNOWN olması. El IR'ıyla 151 CORRECT: 106/28/14/3, `solution_verdict` CORRECT 137. Yanlış yan iddia 828'de 0 kabul.
@@ -35,6 +35,13 @@ ile 196 → 193). Kodda kabul kapısı yok: `solution_verdict`'i yalnız `harnes
 çözümleyicisi düzeyinde okuyor; Lean'li REPL'de doğrulanmadı. §105'in kapı koşulu (M3 varyantı, `I` kapsamı) §106'da kapandı: iki yönlü tanım,
 demet ve üyelik bağlamaları çatışma denetiminde, karmaşık öncül karşı örneği korumuyor, limit değişkenindeki hatırlatma konumdan bağımsız;
 558 çözümde ve hata enjeksiyonunda değişim 0. Hata enjeksiyonu: `python -m harness.argument_fuzz`.
+
+**12 Aralık, gerçek sınav örneklemi (DECISIONS §107, §108).** 2025–2026 TYT/AYT'nin şekilsiz 39 sorusunda (answer-only, çıkarım Opus 5.5)
+C 15/34, q 0/29, yanlış şık CORRECT 0/116. Düşük kapsam eşikten değil yöntem açığından: anahtarı UNKNOWN 14 öğenin 13'ünde beş şık da UNKNOWN.
+Değerlendirme kümesi gerçek sınavdan kolay (el IR'ıyla C 43/43); kapsam iddiası gerçek örneklemden alıntılanır. Sonuç dosyası artık her UNKNOWN'ın
+gerekçesini (`abstained`, `where`, `sandbox_failures`) yazar (§107). §108: demet hedefli `evaluate` ve iki değişkenli `extremum` çökmeleri giderildi
+(bileşen bileşen ve tek doğrusal kısıtla yerine koyma), z3 köprüsü sınırlı tamsayı değişkenli `factorial`/`binomial`/`gcd`/`lcm` ve polinom
+integrali okuyor; π, sembolik log/exp/cos açık. Gerçek öğelerdeki etkisi kayıtlı okumalarla (`MATHVERIFY_LLM_CACHE=replay`) ölçülecek.
 
 **10 Aralık dalı (`claude/mathverify-v20a-ve-f3f4`, DECISIONS §95).** V20 (a)'nın beş yanlış onayı ve kilometre taşı panelinin aynı sınıflarda bulduğu
 yenileri kapandı (süreksiz fonksiyonda ekstremum, kuşku sözcükleri, radyan/derece, tanım kümesi öneki, arg); süreklilik listeleri tek modülde

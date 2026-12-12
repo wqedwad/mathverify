@@ -918,6 +918,137 @@ def _polynomial_system_worker(eqs, syms):
     return out, f"zero_dimensional_ideal_{dim}_solutions"
 
 
+def _admissible_solutions(ctx: Ctx, ev: dict):
+    """The solutions of the givens' equations that every inequality, constraint and domain admits, solved as a
+    system and proved complete (`_complete_solutions`): (solutions, None), or (None, the abstention). Shared by the
+    scalar and the tuple target of `evaluate` (DECISIONS §108)."""
+    rels = ctx.givens()
+    syms = [s_ for s_ in ctx.syms() if any(s_ in r.free_symbols for r in rels)]
+    if not syms:
+        return None, unknown(LAYER, "no_unknowns_in_givens")
+    eqs = [r for r in rels if isinstance(r, Eq)]
+    ineqs = [r for r in rels if not isinstance(r, Eq)]
+    if not eqs:
+        return None, unknown(LAYER, "no_equations_to_solve")
+    r = sb_run("mathverify.sandbox.ops:solve_system", eqs, syms, True, timeout=ctx.timeout)
+    if not r.ok:
+        return None, unknown(LAYER, f"solve_failed: {r.error}", 0, ev, flags=r.flags)
+    sols = r.value if isinstance(r.value, list) else [r.value]
+    sols = [s_ for s_ in sols if isinstance(s_, dict)]
+    if any(real_odd_roots(e) != e for e in eqs) and any(
+            ctx.convention_region(s_).is_empty is not True for s_ in syms):
+        # an odd root written as a power where its base may be negative: SymPy solves on the
+        # principal branch, the real root has other solutions (x**(1/3) = x, x != 0: {1} and
+        # {-1, 1}), and `solve` misses them in sign(x)·|x|**(1/3) form too. With candidates where
+        # the value is a convention not all known, no value is unique (part d4a)
+        ev["raw_solutions"] = [{str(k): str(v) for k, v in s_.items()} for s_ in sols]
+        return None, unknown(LAYER, "odd_root_convention_candidates", 0, ev)
+    ev["raw_solutions"] = [{str(k): str(v) for k, v in s_.items()} for s_ in sols]
+    sols, how = _complete_solutions(eqs, ineqs, syms, sols, ctx)
+    ev["completeness"] = how
+    if sols is None:
+        return None, unknown(LAYER, f"solution_set_not_proved_complete: {how}", 0, ev,
+                             flags=["completeness_uncertified"])
+    # keep solutions satisfying inequalities/constraints/domains
+    undecided: list = []
+    admissible = _filter_solutions(sols, ctx, undecided)
+    # one a given inequality excludes is no solution either way (n**2 = 4, n > 0)
+    undecided = [s_ for s_ in undecided if _meets_inequalities(s_, ineqs) is not False]
+    undecided += [s_ for s_ in admissible if _meets_inequalities(s_, ineqs) is None]
+    if undecided:
+        ev["membership_undecided"] = [{str(k): str(v) for k, v in s_.items()} for s_ in undecided]
+        return None, unknown(LAYER, "solution_membership_undecided", 0, ev)
+    good = [s_ for s_ in admissible if _meets_inequalities(s_, ineqs) is True]
+    ev["admissible_solutions"] = [{str(k): str(v) for k, v in s_.items()} for s_ in good]
+    if not good:
+        return None, unknown(LAYER, "ir_inconsistent_no_solution", 0, ev, flags=["ir_inconsistent"])
+    return good, None
+
+
+_SEQUENCES = (tuple, list, sp.Tuple)
+
+
+def _scalar_components(v) -> list | None:
+    """The entries of a flat tuple or list of SymPy scalars ((4, 3), [x, y + 1]), or None: a nested one (a matrix
+    written as rows), a set, a relation or a text entry is no tuple of values."""
+    if not isinstance(v, _SEQUENCES) or len(v) < 2:
+        return None
+    out = []
+    for c in v:
+        if isinstance(c, (bool, str)) or isinstance(c, _SEQUENCES) or isinstance(c, sp.MatrixBase):
+            return None
+        try:
+            from ..normalize.parse import sympify_nontext
+            c = sympify_nontext(c)
+        except Exception:  # noqa: BLE001
+            return None
+        if not isinstance(c, sp.Expr) or isinstance(c, sp.Set):
+            return None
+        out.append(c)
+    return out
+
+
+def _verify_evaluate_tuple(ir, ctx: Ctx, t, target, claimed, ev: dict, rel_tol, abs_tol):
+    """`evaluate` whose target is an ordered tuple of values ('(x, y)' after a system; '(2 + 3, 2*3)'). Compared
+    component by component, in the IR's order: CORRECT only when every component is certified equal, INCORRECT when
+    one component is certified different (the tuples then differ), UNKNOWN otherwise. A claim that is no tuple of the
+    same length (a partial answer '4' for '(x, y)', three values for two) is not compared: the IR's reading of the
+    question is the only ground for its shape, and it may be the IR that is wrong (UNKNOWN, never INCORRECT). With
+    givens the system is solved as for a scalar target (`_admissible_solutions`) and the target's value must be one
+    tuple over every admissible solution (DECISIONS §108)."""
+    comps = _scalar_components(target)
+    if comps is None:
+        return unknown(LAYER, "target_not_a_tuple_of_values", 0, ev, flags=["tuple_target"])
+    cl = _scalar_components(claimed)
+    if cl is None or len(cl) != len(comps):
+        ev["target_length"] = len(comps)
+        return unknown(LAYER, "claim_shape_differs_from_tuple_target", 0, ev, flags=["tuple_target"])
+    if rel_tol is not None or abs_tol is not None:
+        return unknown(LAYER, "tuple_target_with_tolerance", 0, ev, flags=["tuple_target"])
+    if any(c.free_symbols for c in cl):
+        return unknown(LAYER, "tuple_claim_not_closed", 0, ev, flags=["tuple_target"])
+    from ..equiv.conventions import odd_root_powers
+    if any(odd_root_powers(c) for c in cl):
+        return unknown(LAYER, "claimed_value_is_a_convention", 0, ev, flags=["tuple_target"])
+    if not ir.givens:
+        if any(c.free_symbols for c in comps):
+            # an expression-valued pair: the scalar route reads its domain and conventions for one expression
+            return unknown(LAYER, "tuple_target_with_free_symbols", 0, ev, flags=["tuple_target"])
+        value = comps
+        ev["method"] = "direct_componentwise"
+    else:
+        good, err = _admissible_solutions(ctx, ev)
+        if err:
+            return err
+        values: list[list] = []
+        for s_ in good:
+            v = [sp.simplify(c.subs(s_)) for c in comps]
+            if any(x.free_symbols for x in v):
+                return unknown(LAYER, "target_not_determined_by_equations", 0, ev)
+            if not any(all(scalar_equal(a, b) is True for a, b in zip(v, u)) for u in values):
+                values.append(v)
+        ev["target_values"] = [str(tuple(v)) for v in values]
+        if len(values) > 1:
+            return unknown(LAYER, "target_not_unique", 0, ev, flags=["ir_incomplete"])
+        value = values[0]
+        ev["method"] = "solve_system_componentwise"
+    verdicts, cevs = [], []
+    for c, v in zip(cl, value):
+        ok, cev = answers_equivalent(c, v, shape="scalar")
+        verdicts.append(ok)
+        cevs.append(cev)
+    ev["compare"] = cevs
+    if any(ok is False for ok in verdicts):
+        ev["reason"] = f"component_{[ok is False for ok in verdicts].index(True)}_differs"
+        return result(LAYER, "fail", 0.99, True, ev, t.ms, primary=True)
+    if all(ok is True for ok in verdicts):
+        return result(LAYER, "pass", 0.99, True, ev, t.ms, primary=True)
+    from ..normalize.parse import HELD_FORMS
+    held = any(x.has(*HELD_FORMS) for x in value)
+    return unknown(LAYER, "undecided", 0, ev, flags=["parametric_form"] if held else None)
+
+
+
 def _verify_evaluate(ir, solution, ctx: Ctx, t):
     p = ir.task.params
     expr_src = p.get("expr") or ir.unknown_of_interest
@@ -937,6 +1068,10 @@ def _verify_evaluate(ir, solution, ctx: Ctx, t):
     if err:
         return err
     ev: dict[str, Any] = {"target": str(target), "claimed": str(claimed)}
+    if isinstance(target, _SEQUENCES):
+        # an ordered pair or several values asked at once ('(a, b)', 'a, b'): the parser gives a Python tuple,
+        # which reached `target.free_symbols` and crashed the layer (DECISIONS §108)
+        return _verify_evaluate_tuple(ir, ctx, t, target, claimed, ev, rel_tol, abs_tol)
     shape = "scalar" if not target.free_symbols or not ir.givens else "scalar"
     if not ir.givens:
         # pure computation
@@ -968,46 +1103,9 @@ def _verify_evaluate(ir, solution, ctx: Ctx, t):
             ev["reversed_range_at"] = {str(s_): str(ctx.reversed_region(s_)) for s_ in dom}
             return unknown(LAYER, "reversed_range_candidate", 0, ev)
     else:
-        rels = ctx.givens()
-        syms = [s_ for s_ in ctx.syms() if any(s_ in r.free_symbols for r in rels)]
-        if not syms:
-            return unknown(LAYER, "no_unknowns_in_givens")
-        eqs = [r for r in rels if isinstance(r, Eq)]
-        ineqs = [r for r in rels if not isinstance(r, Eq)]
-        if not eqs:
-            return unknown(LAYER, "no_equations_to_solve")
-        r = sb_run("mathverify.sandbox.ops:solve_system", eqs, syms, True, timeout=ctx.timeout)
-        if not r.ok:
-            return unknown(LAYER, f"solve_failed: {r.error}", 0, ev, flags=r.flags)
-        sols = r.value if isinstance(r.value, list) else [r.value]
-        sols = [s_ for s_ in sols if isinstance(s_, dict)]
-        if any(real_odd_roots(e) != e for e in eqs) and any(
-                ctx.convention_region(s_).is_empty is not True for s_ in syms):
-            # an odd root written as a power where its base may be negative: SymPy solves on the
-            # principal branch, the real root has other solutions (x**(1/3) = x, x != 0: {1} and
-            # {-1, 1}), and `solve` misses them in sign(x)·|x|**(1/3) form too. With candidates where
-            # the value is a convention not all known, no value is unique (part d4a)
-            ev["raw_solutions"] = [{str(k): str(v) for k, v in s_.items()} for s_ in sols]
-            return unknown(LAYER, "odd_root_convention_candidates", 0, ev)
-        ev["raw_solutions"] = [{str(k): str(v) for k, v in s_.items()} for s_ in sols]
-        sols, how = _complete_solutions(eqs, ineqs, syms, sols, ctx)
-        ev["completeness"] = how
-        if sols is None:
-            return unknown(LAYER, f"solution_set_not_proved_complete: {how}", 0, ev,
-                           flags=["completeness_uncertified"])
-        # keep solutions satisfying inequalities/constraints/domains
-        undecided: list = []
-        admissible = _filter_solutions(sols, ctx, undecided)
-        # one a given inequality excludes is no solution either way (n**2 = 4, n > 0)
-        undecided = [s_ for s_ in undecided if _meets_inequalities(s_, ineqs) is not False]
-        undecided += [s_ for s_ in admissible if _meets_inequalities(s_, ineqs) is None]
-        if undecided:
-            ev["membership_undecided"] = [{str(k): str(v) for k, v in s_.items()} for s_ in undecided]
-            return unknown(LAYER, "solution_membership_undecided", 0, ev)
-        good = [s_ for s_ in admissible if _meets_inequalities(s_, ineqs) is True]
-        ev["admissible_solutions"] = [{str(k): str(v) for k, v in s_.items()} for s_ in good]
-        if not good:
-            return unknown(LAYER, "ir_inconsistent_no_solution", 0, ev, flags=["ir_inconsistent"])
+        good, err = _admissible_solutions(ctx, ev)
+        if err:
+            return err
         values = []
         for s_ in good:
             v = sp.simplify(target.subs(s_))
