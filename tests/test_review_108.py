@@ -112,10 +112,13 @@ CASES = {
     "binomial_bounded": (_evaluate("n + 1", [_var("n", "positive_integer", ["n >= 2", "n <= 12"])],
                                    ["binomial(n, 2) = 10"], _o("6", "5", "4", "7", "11")),
                          {"A": C, "B": I, "C": I, "D": I, "E": I}),
-    # adversarial: n = 1 is a convention point of C(n, 2) (0 or no value): neither kept nor dropped
+    # adversarial: n = 1 is a convention point of C(n, 2) (0 or no value): neither kept nor dropped. It solves
+    # C(n, 2) = 10 under neither reading, so the answer is 5 under both: z3 still refuses the enumeration, and the
+    # target-value certificate of DECISIONS §109 decides it (was UNKNOWN as a coverage cost, never a wrong approval;
+    # the convention point that IS a solution under one reading, C(n, 2) = 0, stays UNKNOWN: test_review_109.py)
     "binomial_convention_point": (_evaluate("n", [_var("n", "positive_integer", ["n <= 12"])], ["binomial(n, 2) = 10"],
                                             _o("5", "4", "6", "10", "3")),
-                                  {L: U for L in "ABCDE"}),
+                                  {"A": C, "B": I, "C": I, "D": I, "E": I}),
     "gcd_lcm_bounded": (_evaluate("a", [_var("a", "positive_integer", ["a <= 30"])], ["gcd(a, 12) = 4",
                                                                                       "lcm(a, 12) = 24"],
                                   _o("8", "4", "16", "24", "12")),

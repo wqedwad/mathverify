@@ -1038,6 +1038,10 @@ karar verdiği söylenir.
      x, y > 0: beş şık INCORRECT), alttan sınırsız minimum, beş çözümlü gcd(a, 12) = 4, C(n, 2) gelenek noktası (n = 1),
      iki köklü polinom integrali (a gerçel, a = 2 ve a = −3): hiçbiri CORRECT vermiyor. Hiçbir şıkta `layer_exception`
      yok.
+     **Düzeltme (12 Aralık 2026, §109):** C(n, 2) = 10 (n ≤ 12) bir saldırı öğesi değildi: n = 1 iki okumada da çözüm
+     değil (0 ≠ 10 ya da değersiz), cevap iki okumada da 5; UNKNOWN yalnız kapsam bedeliydi. §109'un hedef-değer
+     sertifikası 5'i CORRECT, öteki dört şıkkı INCORRECT veriyor. Okuma farkının kararı gerçekten değiştirdiği biçim
+     (C(n, 2) = 0: n = 1 bir okumada çözüm) `test_review_109.py`'de UNKNOWN.
    - Evalset answer-only (`run_p1 --extraction hand`, 43 öğe, 215 şık): önce ve sonra C 43/43, çeldirici CORRECT
      0/172; şık düzeyinde hüküm ya da bayrak değişimi **0/215**.
    - Evalset 280 (`run_eval --no-adversarial`, el IR'ı ve çözümleriyle): C151/I125/U4, `solution_verdict`
@@ -1061,3 +1065,112 @@ karar verdiği söylenir.
    test güncellendikten sonra üçüncü parça yeniden: 2370/8. Toplam **7360 passed / 101 skipped / 0 failed**
    (atlamaların hepsi Lean'siz ortamın ve isteğe bağlı verinin, §106'daki 101 ile aynı sayı). İlk iki parça
    `test_parca4` değişikliğinden önce koştu; o dosya üçüncü parçada.
+
+## §109 — Çözüm kümesi tam listelenmeden hedefin tek değerini kanıtlayan sertifika (12 Aralık 2026; dal `fix109`, taban `58f7653`; uygulama Opus 5.5). Commit'lenmedi.
+
+Kaynak: §108 sonrası ÖSYM ölçümü (34 öğe, kapsam 18/34, yanlış şıkların 128'inde 0 yanlış onay). Kalan UNKNOWN'ların en
+büyük öbeği 5 öğe: hepsi verilenli `evaluate`; `certify.algebra` `solution_set_not_proved_complete` ile çekiliyor
+(`_complete_solutions` None), `certify.wordproblem` aynı öğelerde çeviremediği yapılar yüzünden (sembolik `factorial`,
+polinom olmayan `HeldIntegral`, `Pi`, `cos`) ya da birkaç şık z3'te tutulabilir göründüğü için
+(`ir_incomplete_multiple_options_sat`) çekiliyor; iki öğe daha `solve_failed` (`NotImplementedError` `solve_system`'da;
+z3'te `gcd`/`binomial`). Yani bu öğelerde hiçbir katman "hedef her kabul edilebilir çözümde tek değer alır" demiyor.
+Sorular ve IR'lar depo dışında; bu ortamda koşulmadı. Aşağıdaki her karar aynı biçimde yazılmış sentetik IR'larla
+`harness.run_p1.verify_options` üzerinden (şık şık, yalnız harf) ölçüldü. "Gerçek öğeler düzeldi" denmez.
+
+1. *Fikir.* Sorulan çözüm kümesi değil, hedefin değeri. Küme sonsuz (periyodik denklem), pozitif boyutlu (bir denklem iki
+   bilinmeyen) ya da SymPy'nin çözemediği biçimde olabilir; hedef yine tek değerli olabilir: sin x + cos x = 1/2 ise
+   sin x·cos x = −3/8, tan x = 2 ise (sin x + cos x)/(sin x − cos x) = 3, log₂x + log₂y = 5 ise xy = 32,
+   (n + 1)!/(n − 1)! = 30 ise n = 5. Yeni modül `certify/target_value.py`; `algebra._by_target_value` onu yalnız
+   `_admissible_solutions` `solve_failed` ya da `solution_set_not_proved_complete` ile çekildiğinde çağırır (skaler ve
+   §108'in demet hedefi; demette her bileşen ayrı sertifikalanır). Başka her yol değişmedi.
+2. *Gevşetme (relaxation).* Verilen denklemler ve hedef, her kabul edilebilir noktada (ifadelerin gerçel ve tanımlı
+   olduğu yerde) kesin doğru olan yeniden yazımlarla bilinmeyenlerin ve taze "atom" sembollerinin rasyonel fonksiyonlarına
+   çevrilir: tan = sin/cos (aynı argüman; payda özgün ifadenin tanımlılığı), sin/cos'un trigonometrik açılımı (özdeşlik),
+   factorial(m + j) = factorial(m + j0)·(m + j0 + 1)···(m + j) (j0 verilenlerde yazılan en küçük kayma), yazılı k'li
+   binomial(n, k) polinomu, pozitif rasyonel tabanlı üstel b**e → p**(m/L) atomlarının tam kuvveti (b'nin her asal
+   çarpanı p için), çift kök u**(1/q) → r (r**q = u), |u| → a (a² = u²), polinom `HeldIntegral` → P(b) − P(a) (§108'in
+   `polynomial_integral`'ı), logaritmalar birleşince a·log R + b = 0 biçimine inen denklem → R = e^(−b/a) (kabul
+   edilebilir noktada her yazılı logaritmanın argümanı pozitif, log birebir). Kalan bilinmeyenli fonksiyon ilişkisiz
+   opak atom; rasyonel olmayan kapalı sabit serbest sembol (pozitif rasyonelin kökü kendi tanım polinomuyla). Her atom
+   kabul edilebilir noktada gerçel bir sayı ve eklenen ilişkileri sağlıyor; yani her kabul edilebilir nokta gevşetilmiş
+   çeşitliliğin bir noktasına gider ve tüm (karmaşık) çeşitlilikte doğru olan her kabul edilebilir noktada doğrudur.
+   π için serbest sembolde doğru olan, sembolün her değerinde, gerçek değerinde de doğrudur.
+3. *Varlık (tanık).* Kesin bir nokta: SymPy'nin verilenlere (çözemezse §2'nin bilinmeyenleri koruyan yeniden yazımına)
+   verdiği çözüm; parametreli çözümde serbest semboller küçük değerlerle doldurulur, yalnız trigonometrik fonksiyon
+   içinde geçen değişken π'nin katlarıyla kaydırılır. Nokta ÖZGÜN verilenlerde, eşitsizliklerde, değişken bölgelerinde
+   ve yazılı tanımlılık koşullarında kesin denetlenir (ilişkiler değerlendirilmeden kurulur, `relation_holds_at` ile
+   karar; `ConditionSet` bölgesi taban kümesi ve koşuluyla kesin okunur; gelenek bölgesindeki nokta kabul edilmez).
+   Tanık yoksa karar yok: gerçel örneği olmayan verilenlerde karmaşık çeşitlilik hedefi yine sabitleyebilir
+   (sin x + cos x = 2 iken sin x·cos x = 3/2; testte üyelik bunu "kanıtlıyor"), "boş küme üzerinde tek değer" boş bir
+   iddiadır. Tanığın hedef değeri c0 aday değerdir.
+4. *Teklik, iki yol (ilk başaranı karar verir).*
+   - Kök ideal üyeliği: D·(P − c0·Q), I'nın kökünde (Rabinowitsch: 1 ∈ ⟨I, 1 − z·D·(P − c0·Q)⟩; hedef P/Q; D
+     paydaların, kabul edilebilir noktada sıfır olmayan atomların ve işareti kesin ya da bölgesi 0'ı dışlayan
+     bilinmeyenlerin çarpımı).
+   - Eleme: ⟨I, T·Q − P, 1 − z·D⟩ ∩ Q[T] sıfırdan farklı bir m(T) verir (lex Gröbner); hedefin her kabul edilebilir
+     değeri m'nin gerçel köküdür. c0 dışındaki her gerçel kök, hedefin kabul edilebilir bölgedeki işaretiyle
+     (bilinmeyenlerin işareti bölgelerinden, atomlarınki türünden: 0 < x < π'de sin x > 0, üstel > 0, ...) ya da tek
+     bilinmeyende doğrusal hedefte o bilinmeyenin bölgesiyle elenir; elenemeyen kök kalırsa karar yok. Bu yol π x² = 4π y²
+     (x, y > 0) için x/y = 2'yi, binomial(n, 2) = 10 (n pozitif tam sayı) için n = 5'i verir.
+   İkisi de Q'nun her kabul edilebilir noktada sıfırdan farklı olmasını ister (her indirgenemez çarpan kesin işaretli ya
+   da D ≠ 0'da çeşitlilikle ortak sıfırı yok): hedefin değersiz olduğu bir kabul edilebilir nokta varsa tek değer yok.
+   Sabit sembolü varken boşluk sınaması gerçek sabitlerin lifinde yapılır: lex tabanda yalnız sabitlerden oluşan ve
+   gerçek değerlerde kesin sıfırdan farklı bir eleman lifi boş kanıtlar (tan x = π'de sin x − cos x = cos x·(π − 1),
+   serbest sembol 1'de sıfırlansa da). Eleme ve işaretler bölge olarak `domain_for ∪ convention_region` okur: bir
+   gelenek noktası (C(−2, 2) = 3 ya da değersiz) dışlama gerekçesi olamaz. Hedefte yalnız hedefin yazdığı tanımlılık
+   koşullu atom (çift kök, log, ...), verilenlerde olmayan `binomial`, verilenlerin en küçük kaymasının altındaki
+   `factorial`: karar yok.
+5. *Karar.* Değer sertifikalanınca iddia onunla `answers_equivalent` ile karşılaştırılır: kanıtla eşitse CORRECT,
+   kanıtla farklıysa INCORRECT (değer tek ve örnek var, yani iddia yanlış), gerisi UNKNOWN. Cebir işi sandbox işçisinde
+   `ctx.timeout` (8 s) sınırıyla koşar; zaman aşımı karar vermez. Float, I, sonsuzluk, olası negatif tabanın tek kökü
+   (gelenek), polinom olmayan tutulmuş form, IR'da bildirilmemiş sembol, gerçel olmayan bölgeli bilinmeyen, modülün
+   kendi hatası: gerekçeli UNKNOWN (`target_value` kanıtı algebra'nın çekilme kaydına eklenir; çekilme bayrakları
+   değişmez).
+6. *Reddedilenler.* (a) Çözüm kümesinin tamlığını periyodik/parametrik kümeler için kanıtlamak: gerekmiyor, hedef
+   düzeyinde kanıt daha zayıf bir şey istiyor. (b) z3'te π'yi aralıkla modellemek: §108'deki gerekçe aynı, "sat" yarısı
+   gerçek π'de tanık vermez. (c) π'yi rasyonelle değiştirmek ya da çözümleri sayısal örneklemek: kanıt değil;
+   `pi_rational_snap` (x = 355/113·y iken x − πy) bunu yakalar. (d) Tanıksız üyelik: boş iddia (madde 3). (e) İlk
+   tasarımdaki bileşen ayırma (Gröbner üreteçlerini çarpanlarına ayırıp dalları işaretle eleme): eleme polinomu + kök
+   eleme aynı dal durumlarını (x² = 9y², x, y > 0) daha basit kapsıyor; sabitli durumda gerçek değer m'ye konuyor.
+   (f) Gerçel radikal / Positivstellensatz: ağır, gözlenen biçimler istemiyor. (g) Genel `simplify`/`combsimp` ile
+   yeniden yazım: özdeşliklerinin kabul edilebilir noktalarda (dal kesimleri) geçerli olduğu kanıtlı değil; yalnız
+   madde 2'deki listelenmiş yeniden yazımlar.
+7. *Ölçüm (API'siz).*
+   - Sentetik öğeler (`tests/test_review_109.py`, 23 öğe × 5 şık + demet): `58f7653`'te 19 öğenin 95 şıkkının hepsi
+     UNKNOWN (4 öğe — dar açı tan, geniş açı tan, iki üstel — sınırlı gövdeyle ya da tekdüze sınıfla zaten karar
+     veriyordu, değişmedi). Şimdi anahtar CORRECT olan 8 yeni öğe (sin x + cos x, tan bölümü, cos 2x, tan x = π, log
+     çarpımı, faktöriyel oranı, sınırsız binomial, π'li pozitif boyutlu sistem); her birinde dört çeldirici INCORRECT
+     (işaret ve dal hatası, yarım değer, ondalık yakın değer dahil). Saldırı öğeleri (11), hepsi beş şıkta UNKNOWN:
+     iki dallı hedef (tan x = 2, sin x), gerçel çözümü olmayan verilen (üyelik tutuyor, tanık yok), çözümü yalnız
+     bölge dışında, tutarsız sistem (tan x = 2 ve 3), yalnız π = 3'te tek değer ((x − 3)(x − π) = 0), rasyonel π
+     yakalaması, x² = 9y² iki işaret, bir kabul edilebilir noktada değersiz hedef (sin x = 0, cos x/(1 + cos x)),
+     yalnız hedefte kök (√cos x), C(n, 2) = 0 gelenek çözümü, sınırsız n! = 120. Ayrıca demet hedefi bileşen bileşen
+     ((sin x·cos x, sin 2x), sin x + cos x = 1/2; tabanda beş şık UNKNOWN; şimdi CORRECT / yer değiştirmiş INCORRECT /
+     tek sayı UNKNOWN), işçi zaman aşımında beş şık UNKNOWN, beş gevşetme reddi ve işaret çıkarımı birim testleri.
+     Hiçbir şıkta `layer_exception` yok.
+   - §108'in `binomial_convention_point` öğesi UNKNOWN'dan anahtar CORRECT'e geçti (bkz. §108 madde 5'teki Düzeltme);
+     test beklentisi güncellendi.
+   - İlk tam hedefli koşu bir gerçek açığı yakaladı: `test_d4_d4a_gelenek.py::test_binomial_values_outside_the_curriculum`
+     (n tam sayı, C(n, 2) = 3, n = 3 UNKNOWN beklenir: n = −2 genelleştirilmiş okumada çözüm). Eleme −2'yi
+     `domain_for`'un n ≥ 2 koşuluyla eliyordu; bölge `domain_for ∪ convention_region` yapıldı (madde 4), test geçiyor.
+   - Evalset answer-only (`run_p1 --extraction hand`, 43 öğe, 215 şık): önce ve sonra C 43/43, I 172/172, U 0; şık
+     düzeyinde hüküm, bayrak ya da karar veren katman değişimi **0/215**.
+   - Evalset 280 (`run_eval --no-adversarial`): iki tarafta özet aynı (cevap düzeyi C150/I84/U4, çözüm düzeyi
+     FP 1 = `tyt-prob-018`, tabanda da aynı); kayıt düzeyinde hüküm, güven, ilk kötü adım, argüman, boşluk, bayrak,
+     katman farkı 0/280; izdeki fark yalnız süreler.
+8. *Testler (bulut, 4 vCPU, Lean'siz).* `tests/test_review_109.py` 32 test, 32 passed (10,7 s). Hedefli takımlar
+   (istenen dokuz dosya, `certify.algebra`/`_verify_evaluate`'i anan 17 dosya, `test_e07_mc_uniqueness_z3.py`,
+   `test_parca4_parametreli_bicim.py`; 28 dosya): ilk koşuda 1 düşüş (`test_review_108` `binomial_convention_point`,
+   beklenti güncellendi), ikincide 1 düşüş (`test_d4_d4a_gelenek`, madde 7'deki gelenek açığı, kod düzeltildi),
+   üçüncüde **2489 passed / 0 skipped / 0 failed** (180 s). Tam takım (`pytest tests -n 4`, 112 dosya, üç parçada):
+   3686/4 (1051 s), 1346/89 (86 s), 2360/8 (95 s); toplam **7392 passed / 101 skipped / 0 failed** (§108: 7360/101;
+   fark yeni 32 test; atlamalar §106/§108'deki 101'le aynı). Demet testi bu koşulardan sonra yeni yolu sınayacak
+   biçimde değiştirildi (eski biçim tabanda da karar veriyordu); dosya yeniden koşuldu: 32/32.
+9. *Açık kalan.* (a) Gerçek 7 öğe bu ortamda koşulamadı; kayıtlı IR'larla `MATHVERIFY_LLM_CACHE=replay` yeniden
+   doğrulaması sahibinin makinesinde yapılmalı. `ir_incomplete_multiple_options_sat` öğesinde z3'ün `ir_incomplete`
+   bayrağı CORRECT'i engellemeye devam eder (tasarım gereği; o öğede ya IR gerçekten tek değeri sabitlemiyor ya da z3
+   bir koşulu farklı okuyor, ikisi de kişi incelemesi ister). (b) Sınırsız `factorial`/`gcd`/`lcm` (n! = 120, gcd(a, 12) = 4)
+   ve polinom olmayan `HeldIntegral`: gevşetme bunları bağlamıyor, UNKNOWN. (c) Trigonometrik atom işareti yalnız
+   argümanı çıplak bilinmeyen ve bölgesi dört yarım periyottan birinin içindeyse; sin 2x'in işareti ya da
+   (π, 3π/2)'de tan yoluyla elenen dallar sınırlı. (d) `solve_equation` türü ve verilensiz `evaluate` kapsam dışı.
+   (e) Sertifika her şık için yeniden hesaplanır (önbellek yok); sentetik öğelerde öğe başına 0,2–2,2 s (5 şık).

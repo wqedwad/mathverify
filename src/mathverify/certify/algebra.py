@@ -931,6 +931,8 @@ def _admissible_solutions(ctx: Ctx, ev: dict):
     if not eqs:
         return None, unknown(LAYER, "no_equations_to_solve")
     r = sb_run("mathverify.sandbox.ops:solve_system", eqs, syms, True, timeout=ctx.timeout)
+    # kept for the target-value certificate's witness search (certify.target_value): the same call is not repeated
+    ctx.cache["target_value:givens_solve"] = (r.ok, r.value if r.ok else None, list(r.flags or []))
     if not r.ok:
         return None, unknown(LAYER, f"solve_failed: {r.error}", 0, ev, flags=r.flags)
     sols = r.value if isinstance(r.value, list) else [r.value]
@@ -1019,7 +1021,8 @@ def _verify_evaluate_tuple(ir, ctx: Ctx, t, target, claimed, ev: dict, rel_tol, 
     else:
         good, err = _admissible_solutions(ctx, ev)
         if err:
-            return err
+            alt = _by_target_value(ctx, comps, cl, err, ev, t, None, None)
+            return alt if alt is not None else err
         values: list[list] = []
         for s_ in good:
             v = [sp.simplify(c.subs(s_)) for c in comps]
@@ -1047,6 +1050,53 @@ def _verify_evaluate_tuple(ir, ctx: Ctx, t, target, claimed, ev: dict, rel_tol, 
     held = any(x.has(*HELD_FORMS) for x in value)
     return unknown(LAYER, "undecided", 0, ev, flags=["parametric_form"] if held else None)
 
+
+
+# the abstentions of `_admissible_solutions` the target-value certificate may decide: the system was not solved, or its
+# solution list was not proved complete (DECISIONS §109)
+_TARGET_VALUE_AFTER = ("solve_failed", "solution_set_not_proved_complete")
+
+
+def _by_target_value(ctx: Ctx, targets: list, claims: list, err, ev: dict, t, rel_tol, abs_tol):
+    """`evaluate` with givens whose solution set was not listed completely: the value of each target is certified
+    single over the admissible solutions, with an exact admissible witness, without the list
+    (`certify.target_value`). The claim is then compared with it: CORRECT when every component is proved equal,
+    INCORRECT when one is proved different. None (keep the abstention `err`) when no certificate is found; the reason
+    is added to its evidence."""
+    why0 = str(err.evidence.get("reason", ""))
+    if not why0.startswith(_TARGET_VALUE_AFTER):
+        return None
+    if any(getattr(c, "free_symbols", None) for c in claims) or any(isinstance(c, sp.Set) for c in claims):
+        err.evidence["target_value"] = "claim_not_closed"
+        return None
+    from .target_value import certify_target
+    tv: dict[str, Any] = {}
+    values = []
+    for tg in targets:
+        v, why = certify_target(ctx, tg, tv)
+        if v is None:
+            tv["reason"] = why
+            err.evidence["target_value"] = tv
+            return None
+        values.append(v)
+    ev2 = dict(ev)
+    ev2["target_value"] = tv
+    ev2["method"] = tv.get("method", "target_value")
+    ev2["target_values"] = [str(v) for v in values]
+    verdicts, cevs = [], []
+    for c, v in zip(claims, values):
+        ok, cev = answers_equivalent(c, v, shape="scalar", rel_tol=rel_tol, abs_tol=abs_tol)
+        verdicts.append(ok)
+        cevs.append(cev)
+    ev2["compare"] = cevs if len(cevs) > 1 else cevs[0]
+    if len(values) == 1 and (rel_tol is not None or abs_tol is not None):
+        tolerance_window(ctx, LAYER, lambda c, v=values[0]: answers_equivalent(c, v, shape="scalar", rel_tol=rel_tol,
+                                                                                abs_tol=abs_tol)[0])
+    if any(ok is False for ok in verdicts):
+        return result(LAYER, "fail", 0.99, True, ev2, t.ms, primary=True)
+    if all(ok is True for ok in verdicts):
+        return result(LAYER, "pass", 0.99, True, ev2, t.ms, primary=True)
+    return unknown(LAYER, "undecided", 0, ev2)
 
 
 def _verify_evaluate(ir, solution, ctx: Ctx, t):
@@ -1105,7 +1155,8 @@ def _verify_evaluate(ir, solution, ctx: Ctx, t):
     else:
         good, err = _admissible_solutions(ctx, ev)
         if err:
-            return err
+            alt = _by_target_value(ctx, [target], [claimed], err, ev, t, rel_tol, abs_tol)
+            return alt if alt is not None else err
         values = []
         for s_ in good:
             v = sp.simplify(target.subs(s_))
