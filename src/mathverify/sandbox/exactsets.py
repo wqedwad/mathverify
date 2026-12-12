@@ -36,6 +36,11 @@ which grew by
   (ix)  a polynomial in var and ONE radical P**(1/n): the resultant eliminates it, each candidate is
         checked (`_sqrt_zeros`);
   (x)   a sum of c_j*log(P_j) and a constant: exponentiated where every P_j > 0 (`_logsum_sets`);
+and, DECISIONS §112,
+  (xiii) a rational function of sin, cos, tan, cot, sec, csc of several linear arguments whose slopes are rational
+        multiples of one (sin x + cos 2x = 1, 2 sin^2 x + 3 cos x = 0, tan x + cot x = 4), phases with a radical
+        sine and cosine: on the unit circle s = sin u, c = cos u, an exact resultant and the irreducible factors of
+        it decide every point (`_circle_parts`);
 and an identity (numerator 0 over one denominator) holds wherever it is defined AS WRITTEN (the poles
 of every written denominator, `_written_poles`). A log argument <= 0 or a negative radicand is outside
 the domain on the whole cell (`_log_outside`).
@@ -560,7 +565,136 @@ def _factor_sets(base, var):
         got = fn(base, var)
         if got is not None:
             return got[0], got[1], None
+    circle = _circle_parts(base, var)
+    if circle is not None:
+        return circle
     raise _Unsolved(f"not an exact class: {base}")
+
+
+# (xiii) a rational function of sin, cos, tan, cot, sec, csc of several linear arguments m_j*g*x + b_j (DECISIONS §112)
+_CIRCLE_FUNCS = (sp.sin, sp.cos, sp.tan, sp.cot, sp.sec, sp.csc)
+# the largest multiple m_j of the base angle read: sin(m u) is a polynomial of degree |m| in (sin u, cos u)
+_CIRCLE_MAX_MULTIPLE = 24
+
+
+def _rational_gcd(qs) -> sp.Rational:
+    num, den = 0, 1
+    for q in qs:
+        num = math.gcd(num, abs(int(q.p)))
+        den = den * int(q.q) // math.gcd(den, int(q.q))
+    return sp.Rational(num, den)
+
+
+def _circle_parts(base, var):
+    """(xiii) `base` a rational function (exact coefficients) of trigonometric functions of linear arguments
+    a_j*x + b_j whose slopes a_j are rational multiples of one slope, and of nothing else of x: sin x + cos 2x = 1,
+    2 sin^2 x + 3 cos x = 0, sin 2x = cos x, tan x + cot x = 4, sin(x + pi/6) = cos 2x. With g the common measure of
+    the slopes (a_j = m_j*g, m_j integers) and u = g*x, every function is a rational function of s = sin u, c = cos u
+    (the multiple-angle and sum formulas, identities); the phases b_j must have a closed (radical) sine and cosine.
+    Over one denominator, the numerator N(s, c) reduced modulo s**2 + c**2 - 1 (monic in s) is A(c)*s + B(c), and the
+    common points of N = 0 and the circle are exactly: c0 a root of R = B**2 + A**2*(c**2 - 1) (the resultant), and
+    s0 = -B(c0)/A(c0) where A(c0) != 0, or both s0 = +-sqrt(1 - c0**2) where A(c0) = B(c0) = 0. Each root c0 of an
+    irreducible factor f of R decides A(c0) = 0 exactly (f divides A), so no point is read off a rounded number;
+    the real ones with |c0| <= 1 give u0 = atan2(s0, c0) on [0, 2*pi) (acos(c0), or 2*pi - acos(c0) where s0 < 0),
+    and the zeros in x are the progressions u0/g + (2*pi/|g|)*k. The poles are those of every tan, cot, sec, csc as
+    written (their argument's cos or sin zero, class (ii)): where the common denominator of the rewriting vanishes one
+    of them does, so the zeros minus the poles are the set. Returns (zeros, poles, period) or None when `base` is not
+    of the class; raise _Unsolved when a step is not decided (a factor whose roots are not all found, a sign)."""
+    atoms = [n for n in base.atoms(*_CIRCLE_FUNCS) if var in n.free_symbols]
+    if not atoms:
+        return None
+    dums = {a: sp.Dummy(f"t{i}") for i, a in enumerate(atoms)}
+    if var in base.xreplace(dums).free_symbols:
+        return None                                 # x outside the trigonometric functions (x*sin x), or nested
+    lin = []
+    for a in atoms:
+        ab = _linear(a.args[0], var)
+        if ab is None:
+            return None
+        lin.append(ab)
+    a0 = lin[0][0]
+    ratios = []
+    for a, _b in lin:
+        q = sp.cancel(a / a0)
+        if not q.is_Rational:
+            return None
+        ratios.append(q)
+    g = a0 * _rational_gcd(ratios)
+    S_, C_ = sp.Dummy("s"), sp.Dummy("c")
+    U = sp.Dummy("u")
+    sub = {}
+    for at, (a, b), q in zip(atoms, lin, ratios):
+        m = sp.cancel(a / g)
+        if not m.is_Integer or abs(int(m)) > _CIRCLE_MAX_MULTIPLE:
+            return None
+        cb, sb = sp.cos(b), sp.sin(b)
+        if cb.has(TrigonometricFunction) or sb.has(TrigonometricFunction) or cb.has(sp.pi) or sb.has(sp.pi):
+            return None                             # a phase with no closed sine and cosine (cos(pi/9)): not read
+        sm = sp.expand_trig(sp.sin(m * U)).xreplace({sp.sin(U): S_, sp.cos(U): C_})
+        cm = sp.expand_trig(sp.cos(m * U)).xreplace({sp.sin(U): S_, sp.cos(U): C_})
+        sin_ = sp.expand(sm * cb + cm * sb)
+        cos_ = sp.expand(cm * cb - sm * sb)
+        if sin_.has(U) or cos_.has(U):
+            return None
+        sub[at] = {sp.sin: sin_, sp.cos: cos_, sp.tan: sin_ / cos_, sp.cot: cos_ / sin_,
+                   sp.sec: 1 / cos_, sp.csc: 1 / sin_}[type(at)]
+    E = sp.together(base.xreplace(sub))
+    N, _D = sp.fraction(E)
+    N = sp.expand(N)
+    if N.free_symbols - {S_, C_}:
+        return None
+    try:
+        dom = sp.Poly(N, S_, C_, extension=True).domain
+    except (sp.PolynomialError, sp.GeneratorsNeeded, sp.CoercionFailed):
+        return None
+    if not (dom.is_QQ or dom.is_ZZ or dom.is_AlgebraicField):
+        return None
+    r = sp.expand(sp.rem(N, S_ ** 2 + C_ ** 2 - 1, S_))
+    A, B = sp.expand(r.coeff(S_, 1)), sp.expand(r.coeff(S_, 0))
+    if (A.free_symbols | B.free_symbols) - {C_}:
+        return None
+    R = sp.expand(B ** 2 + A ** 2 * (C_ ** 2 - 1))
+    if R == 0:
+        raise _Unsolved(f"an identity on the circle: {base}")
+    PA, PB, PR = (sp.Poly(e, C_, domain=dom) for e in (A, B, R))
+    if PR.degree() < 1:
+        return [], _circle_poles(atoms, lin, var), _circle_period(g)
+    zeros = []
+    for f, _mult in PR.factor_list()[1]:
+        if f.degree() < 1:
+            continue
+        a_zero, b_zero = PA.rem(f).is_zero, PB.rem(f).is_zero
+        if a_zero and not b_zero:
+            continue                                # A(c0) = 0, B(c0) != 0 at every root of f: no s on the circle
+        roots = _real_roots(f)
+        for c0 in roots:
+            room = _certified(1 - c0 ** 2)
+            if room < 0:
+                continue
+            if a_zero:
+                pts = [sp.sqrt(1 - c0 ** 2), -sp.sqrt(1 - c0 ** 2)] if room > 0 else [S.Zero]
+            else:
+                pts = [sp.radsimp(-B.xreplace({C_: c0}) / A.xreplace({C_: c0}))]
+            for s0 in pts:
+                sg = _certified(s0)
+                ac = sp.acos(c0)
+                u0 = ac if sg >= 0 else 2 * sp.pi - ac
+                zeros.append((u0 / g, 2 * sp.pi / abs(g)))
+    return zeros, _circle_poles(atoms, lin, var), _circle_period(g)
+
+
+def _circle_poles(atoms, lin, var) -> list:
+    out = []
+    for at, (a, b) in zip(atoms, lin):
+        if isinstance(at, (sp.tan, sp.sec)):
+            out.append(((sp.pi / 2 - b) / a, sp.pi / abs(a)))
+        elif isinstance(at, (sp.cot, sp.csc)):
+            out.append(((-b) / a, sp.pi / abs(a)))
+    return out
+
+
+def _circle_period(g):
+    return 2 * sp.pi / abs(g)
 
 
 def _poly_of(e, var):

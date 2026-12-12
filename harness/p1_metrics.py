@@ -249,6 +249,11 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
                            "flags": dict(Counter(f for r in infra for fl in (r.get("infra") or {}).values() for f in fl)),
                            "C_if_counted": rate(sum(1 for r in measured if o(r).get("key_correct")) + infra_correct,
                                                 len(measured) + len(infra))}
+    # an optional attempt that ran out of time (DECISIONS §112): measured, the verdict is the needed route's; listed
+    # because the same item may be decided on a faster machine (coverage that depends on the machine, never a verdict)
+    ot = [r for r in measured if any((op or {}).get("optional_timeouts") for op in (r.get("options") or {}).values())]
+    s["optional_timeouts"] = {"n": len(ot), "ids": [r["id"] for r in ot],
+                              "key_unknown": [r["id"] for r in ot if o(r).get("key_verdict") == "UNKNOWN"]}
     s["budget_stopped"] = [r["id"] for r in records if r.get("status_reason") == "budget_stop"]
     s["C"] = rate(sum(1 for r in measured if o(r).get("key_correct")), len(measured))
     s["C_given_accepted"] = rate(sum(1 for r in acc if o(r).get("key_correct")), len(acc))
@@ -395,7 +400,10 @@ def render_md(s: dict[str, Any], meta: dict[str, Any]) -> str:
            f"{s['key_unknown_flags'] or 'yok'}; bayraksız {s['key_unknown_no_flag']}\n")
     ie = s["infra_excluded"]
     md += (f"- Doğrulayıcı altyapı hatası yüzünden ölçüm dışı (UNKNOWN şık + {', '.join(ie['flags']) or 'bayrak yok'}): "
-           f"{ie['n']} öğe; sayılsalardı C {fmt_rate(ie['C_if_counted'])}\n\n")
+           f"{ie['n']} öğe; sayılsalardı C {fmt_rate(ie['C_if_counted'])}\n")
+    ot = s.get("optional_timeouts") or {"n": 0, "key_unknown": []}
+    md += (f"- İsteğe bağlı bir sertifika denemesi süresini aştı (ölçüldü, karar zorunlu yolunki; daha hızlı makinede "
+           f"karar verilebilir): {ot['n']} öğe, anahtarı UNKNOWN kalan {len(ot['key_unknown'])}\n\n")
     md += _tbl(s["C_by_figure"]) + "\n" + _tbl(s["C_by_exam"]) + "\n"
     if any(k != "None" for k in s["C_by_year"]):
         md += _tbl(s["C_by_year"]) + "\n"

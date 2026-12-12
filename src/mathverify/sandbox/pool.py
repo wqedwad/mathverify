@@ -51,6 +51,8 @@ class CasResult:
     ms: float = 0.0
     fn: str = ""
     flags: list[str] = field(default_factory=list)
+    # the optional attempt the call was made in (`optional_attempt`), "" for a call the check needs (DECISIONS §112)
+    optional: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -352,7 +354,15 @@ _UNAVAILABLE = ("worker did not become ready", "cannot send to worker")
 _FAILURES: ContextVar[list | None] = ContextVar("mathverify_sandbox_failures", default=None)
 
 
+# An optional attempt (DECISIONS §112): a certificate tried after the route the check needs has already abstained,
+# with its own time budget, that abstains itself when it fails (`certify.target_value`). Its failed calls are noted
+# with its name: the caller of `failures()` can tell "an optional attempt ran out of time and abstained" (a measured
+# abstention: the verdict is the one the needed route gave) from "a needed computation did not finish" (infrastructure).
+_OPTIONAL: ContextVar[str] = ContextVar("mathverify_sandbox_optional", default="")
+
+
 def _noted(r: CasResult) -> CasResult:
+    r.optional = _OPTIONAL.get()
     rec = _FAILURES.get()
     if rec is not None:
         rec.append(r)
@@ -368,6 +378,19 @@ def failures():
         yield rec
     finally:
         _FAILURES.reset(token)
+
+
+@contextmanager
+def optional_attempt(name: str):
+    """Mark the sandbox calls made inside the block as part of the optional attempt `name` (`CasResult.optional`).
+    Only for an attempt whose every failure is an abstention it reports itself, never a verdict, and that runs after
+    the route the check needs has abstained: its time-out then changes no verdict on any machine. A nested attempt
+    keeps the outer name."""
+    token = _OPTIONAL.set(_OPTIONAL.get() or name)
+    try:
+        yield
+    finally:
+        _OPTIONAL.reset(token)
 
 
 import threading as _threading

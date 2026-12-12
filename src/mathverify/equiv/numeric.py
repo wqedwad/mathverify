@@ -70,6 +70,9 @@ def exact_zero_test(d) -> bool | None:
 
     if cheap(d):
         return True
+    cz = cyclotomic_zero_test(d)
+    if cz is not None:
+        return cz
     try:
         t = sp.Dummy("t")
         m = sp.minimal_polynomial(d, t)
@@ -87,6 +90,125 @@ def exact_zero_test(d) -> bool | None:
         if r == 0 or (getattr(r, "is_number", False) and r.is_zero is True):
             return True
     return None
+
+
+# The cyclotomic reduction (DECISIONS §112): every value of sin, cos, tan, cot, sec, csc at a rational multiple of pi,
+# every square root of a positive integer built from the primes below, and i lie in one cyclotomic field Q(zeta_L),
+# zeta_L = e^(2*pi*i/L): cos(k*pi/N) = (z^(kL/2N) + z^(-kL/2N))/2, i = z^(L/4), sqrt(2) = z^(L/8) + z^(-L/8), and for an
+# odd prime q the Gauss sum g = sum_a (a|q) zeta_q^a is sqrt(q) (q = 1 mod 4) or i*sqrt(q) (q = 3 mod 4). The
+# expression becomes P(z)/Q(z) with rational coefficients, and the cyclotomic polynomial Phi_L is the minimal
+# polynomial of zeta_L over Q: the value is 0 exactly when Phi_L divides P (and not Q). Sum-to-product identities at
+# 10, 20, 40, 80 degrees were left to `minimal_polynomial`, which gave up or ran out of time on several
+# (sin 50 + sin 70 = sqrt(3) cos 10: `given_binding_undecided`); this decides them in milliseconds, both ways.
+_CYCLO_PRIMES = (2, 3, 5, 7, 11, 13)
+_CYCLO_MAX_L = 2520
+_CYCLO_FUNCS = (sp.sin, sp.cos, sp.tan, sp.cot, sp.sec, sp.csc)
+
+
+def _cyclo_parts(d):
+    """(L, the rational multiples q of pi under a trigonometric function, the primes under a square root) or None
+    when `d` holds anything else."""
+    from math import lcm as _lcm
+    L = 4
+    qs, primes = [], set()
+    for n in sp.preorder_traversal(d):
+        if isinstance(n, _CYCLO_FUNCS):
+            q = sp.cancel(n.args[0] / sp.pi)
+            if not q.is_Rational:
+                return None
+            qs.append(q)
+            L = _lcm(L, 2 * int(q.q))
+        elif isinstance(n, sp.Pow) and not n.exp.is_Integer:
+            if not (n.exp.is_Rational and n.exp.q == 2 and n.base.is_Integer and n.base > 0):
+                return None
+            for pr, mult in sp.factorint(int(n.base)).items():
+                if pr not in _CYCLO_PRIMES:
+                    return None
+                if mult % 2:
+                    primes.add(pr)
+        elif isinstance(n, sp.Function) or n.is_Symbol or isinstance(n, (sp.Float, sp.Order)) or n in (
+                sp.oo, sp.S.NegativeInfinity, sp.zoo, sp.nan, sp.E):
+            return None
+        elif n is sp.pi:
+            continue                            # only under a function (a bare pi is caught at the end)
+    for pr in primes:
+        L = _lcm(L, 8 if pr == 2 else 4 * pr)
+    if L > _CYCLO_MAX_L:
+        return None
+    return L, qs, primes
+
+
+def cyclotomic_zero_test(d) -> bool | None:
+    """True when the closed expression `d` is PROVED 0, False when PROVED nonzero, by reduction in a cyclotomic field
+    (see the comment above); None when `d` is not of that class (a bare pi, another function, a nested radical, a
+    prime above 13) or undefined (a denominator 0)."""
+    try:
+        d = sp.sympify(d)
+        if d.free_symbols:
+            return None
+        parts = _cyclo_parts(d)
+        if parts is None:
+            return None
+        L, _qs, _primes = parts
+        z = sp.Dummy("z")
+
+        def zeta(k):
+            k = sp.Integer(k) % L
+            return z ** int(k)
+
+        I_ = zeta(L // 4)
+
+        def cs(q):
+            k = q * L / 2                         # q*pi = k*(2*pi/L)
+            if not k.is_Integer:
+                raise ValueError("not a multiple")
+            return (zeta(k) + zeta(-k)) / 2, (zeta(k) - zeta(-k)) / (2 * I_)
+
+        def sqrt_prime(pr):
+            if pr == 2:
+                return zeta(L // 8) + zeta(-(L // 8))
+            g = sum(sp.jacobi_symbol(a, pr) * zeta(a * (L // pr)) for a in range(1, pr))
+            return g if pr % 4 == 1 else -I_ * g
+
+        def walk(n):
+            if n.is_Rational:
+                return n
+            if n is sp.I:
+                return I_
+            if n is sp.pi:
+                raise ValueError("a bare pi")
+            if isinstance(n, _CYCLO_FUNCS):
+                c, s_ = cs(sp.cancel(n.args[0] / sp.pi))
+                return {sp.sin: s_, sp.cos: c, sp.tan: s_ / c, sp.cot: c / s_, sp.sec: 1 / c,
+                        sp.csc: 1 / s_}[type(n)]
+            if isinstance(n, sp.Pow):
+                b, e = n.args
+                if e.is_Integer:
+                    return walk(b) ** int(e)
+                # e = m/2 with an integer base: sqrt(base)**m
+                root = sp.Integer(1)
+                rest = 1
+                for pr, mult in sp.factorint(int(b)).items():
+                    rest *= pr ** (mult // 2)
+                    if mult % 2:
+                        root *= sqrt_prime(pr)
+                return (rest * root) ** int(e.p)
+            if isinstance(n, sp.Add):
+                return sp.Add(*[walk(a) for a in n.args])
+            if isinstance(n, sp.Mul):
+                return sp.Mul(*[walk(a) for a in n.args])
+            raise ValueError(f"not read: {type(n).__name__}")
+
+        w = sp.together(walk(d))
+        P, Q = sp.fraction(w)
+        phi = sp.Poly(sp.cyclotomic_poly(L, z), z)
+        pq = sp.Poly(sp.expand(Q), z, domain=sp.QQ)
+        if pq.rem(phi).is_zero:
+            return None                           # the expression is undefined (a pole)
+        pp = sp.Poly(sp.expand(P), z, domain=sp.QQ)
+        return bool(pp.rem(phi).is_zero)
+    except Exception:  # noqa: BLE001 - not of the class: other methods decide
+        return None
 
 
 def _unit(theta):

@@ -1374,3 +1374,204 @@ sınav öğeleri depo dışında, bu ortamda koşulmadı.
    C(n, 2) = 10 öğesi UNKNOWN olur. (e) Şık başına yeniden hesaplama (madde 3) ve §109 madde 9'un öteki maddeleri
    değişmedi. (f) Cevap ve adım katmanı artık hedefin tanımlılığını farklı rollerde okuyor (gerek koşul / kısıt); bu
    bilinçli: ikisi de kendi yönünde ihtiyatlı (CORRECT için katı, çürütme için örtük tanım kümesi).
+
+## §112 — Trigonometri sınıfı: isteğe bağlı sertifikanın zaman aşımı, özel açı sıfır testi, birim çember sınıfı (12 Aralık 2026; dal `trig112`, taban `e1b716a`; uygulama Opus 5.5).
+
+Kaynak: P1 gerçek sınav ölçümünde (cevap-yalnız, `harness/run_p1.py`) takılan 16 sorunun bağımsız çözüm kontrolü IR
+okumasının hepsinde doğru olduğunu gösterdi; en büyük sınıf trigonometri (4 soru). Gerçek soru metinleri depoda yok; bu
+ortamda koşulmadı. Aşağıdaki her sayı, doğrulayıcının o dört soru için söylediklerinden türetilmiş sentetik IR'larla
+`verify_options` üzerinden (şık şık, yalnız harf) ölçüldü. "Gerçek öğeler düzeldi" denmez (madde 6).
+
+### §112a — Zaman aşımı gerilemesi: isteğe bağlı denemenin süresi ölçüm dışı bırakıyordu (A1)
+
+1. *Kök neden (kodda izlendi).* `sandbox.pool.Sandbox.run` her başarısız çağrıyı `_noted` ile bağlam değişkeni
+   `_FAILURES`'a ekler; `run_p1.verify_options` her şıkkı `with sandbox_pool.failures() as failed:` içinde doğrular ve
+   `option_infra(res, failed)` bu listedeki **her** çağrının bayraklarını (sonuç ve katman bayraklarıyla birlikte)
+   `INFRA_FLAGS` ile keser. `target_value.certify_worker` (≈ satır 1178) 8 s'yi aşınca `cas_timeout` bayraklı kayıt bu
+   listeye düştü; şık `infra = ['cas_timeout']`, `infra_unknowns` boş değil, öğe `not_measured / verifier_infrastructure`.
+   Yani yol ctx değil, havuzun süreç (bağlam) düzeyindeki başarısız çağrı listesi; sonucun kendi bayrakları
+   `cas_timeout` taşımıyordu (sertifika gerekçesi zaten `certificate_timeout` idi, §109 madde 5).
+2. *Yeniden üretim.* `sin(x) + cos(2x) = 1`, `0 < x < π/2`, hedef `sin(x)·cos(x + π/5)`: `e1b716a`'da beş şık UNKNOWN, beşinde
+   `infra = ['cas_timeout']` (öğe 42 s). Aynı şekil 7 verilen × 7 π'li hedef × 3 aralıkla tarandı (83 bileşim): zaman
+   aşımına düşen 6'sının hepsinde hedef `sin(x)·cos(x + π/5)`. İşçi süreç içinde, alt adımlar zamanlanarak koşuldu:
+   30,5 s'nin **30,2 s'si radikal üyeliği** (`_empty(gens + [1 − z·D·f])`, Rabinowitsch Gröbner'i); eleme 0,1 s, kök
+   eleme 0,1 s'nin altında, tanık araması işçi dışında ve hızlı. Neden: tanığın değeri `sin(π/5)` (iç içe kök
+   √(10 − 2√5)) ve √3 taşıyor; gevşetme √5, √3, √15'i ve `sin(π/5)`'i birbirinden bağımsız sembol yapıyor (√15 = √3·√5
+   ilişkisi yok), halka 8 değişkene çıkıyor ve taban patlıyor. Aralık yokken aynı hedef 0,2 s'de "başka değer
+   elenemedi" ile çekiliyor (işaret bilgisi yok, üyelik denenmeden önce de farklı tanık).
+3. *Karar.* İki tür zaman aşımı ayrıldı. **Zorunlu hesap** (kararı değiştirebilecek ve başka yolu olmayan: algebra'nın
+   kendi `solve_system`'ı, sayma, ...) zaman aşımı **altyapı olarak kalır**: o hesap bitseydi karar değişebilirdi, yani
+   UNKNOWN ölçülmüş bir çekimserlik değil makinenin yetmezliği. **İsteğe bağlı deneme** (zorunlu yol çekildikten sonra
+   kendi bütçesiyle denenen ve başarısızlıkta zaten çekimser kalan sertifika: §109'un `target_value`'ı) zaman aşımı
+   **ölçülmüş UNKNOWN**dur (`certificate_timeout`): o şıkkın kararı, zorunlu yolun kendi ölçülmüş çekimserliğidir
+   (`solution_set_not_proved_complete`), deneme olmasaydı da aynı olurdu. Sandbox'ın hiç başlamaması ya da ölmesi
+   (`sandbox_unavailable`, `cas_worker_died`) her yerde altyapı. Uygulama: `sandbox.pool.optional_attempt(name)` bağlamı
+   (`CasResult.optional`), `target_value.certify_target` bütün işini onun içinde yapar; `run_p1.option_infra` isteğe
+   bağlı denemenin `cas_timeout`'unu saymaz (`OPTIONAL_TIMEOUT_EXEMPT`), şık kaydına `optional_timeouts` ve
+   `sandbox_failures[].optional` yazılır; `p1_metrics` raporu "isteğe bağlı deneme süresini aştı" satırında öğe sayısını
+   ve anahtarı UNKNOWN kalanları verir.
+4. *İlkelerle tutarlılık.* "Olası yanlış cevaba CORRECT verme": karar hiçbir şekilde gevşemez; zaman aşımı yalnız
+   UNKNOWN'ı nasıl saydığımızı değiştirir, hiçbir yolda CORRECT üretmez. "Altyapı hatası ölçüm değildir": altyapı hatası
+   "kararı belirleyen hesap koşamadı" demektir; isteğe bağlı deneme kararı belirlemiyor (başarısızlığı zorunlu yolun
+   kararını aynen bırakıyor), o yüzden onun zaman aşımı ölçümü geçersiz kılmaz. Tersini seçmek (her zaman aşımı
+   altyapı) §109'dan önce ölçülen bir soruyu, eklenen bir isteğe bağlı deneme yüzünden ölçülemez yapıyor; bu bir
+   ölçüm gerilemesi. *Makineye bağlılık:* aynı öğe hızlı makinede sertifikayı bitirip CORRECT/INCORRECT, yavaşta
+   `certificate_timeout` ile UNKNOWN alabilir; yani kapsam (C) makineye bağlı olabilir, doğruluk (yanlış onay) olamaz.
+   Bu yüzden ayrı sayılır (`optional_timeouts`) ve rapor bunu söyler; zorunlu hesabın zaman aşımı ise makineye bağlı
+   olduğu için ölçüm dışıdır (yavaş makinenin kararı ölçülmüş sayılırsa kapsam haksız düşerdi).
+5. *A3 ile hız.* Yukarıdaki şekil artık zorunlu yolda karar veriyor (çözüm kümesi aralıkta tam: §112c), sertifika hiç
+   çağrılmıyor: beş şık 1,2 s, anahtar CORRECT, dördü INCORRECT. Aralıksız (periyodik, sınırsız) sürümü
+   (`sin 2x = cos x`, aynı hedef) yine sertifikaya gidiyor ve yine 8 s'de zaman aşımına düşüyor: şimdi beş şık UNKNOWN,
+   `infra = []`, `optional_timeouts = ['target_value']` (42,9 s). O öğede hedef zaten tek değerli değil (dönemde dört çözüm),
+   yani doğru karar UNKNOWN. Üyelik Gröbner'inin patlaması (√15'in √3·√5 ile ilişkisizliği) düzeltilmedi; madde 7 (b).
+6. *Testler* (`tests/test_review_112.py`): gerçek havuzla 1e-4 s sınırlı `certify_worker` → beş şık UNKNOWN, `infra = []`,
+   `optional_timeouts = ['target_value']`; zorunlu `solve_system` aynı sınırla → `cas_timeout` altyapı kalır; birim:
+   isteğe bağlı zaman aşımı altyapı değil, isteğe bağlı denemede ölen ya da başlamayan işçi altyapı; iç içe denemede dış ad.
+
+### §112b — Doğru trigonometrik given'ın "çelişkili" görünmesi: mekanizma haritası ve sıfır testi (A2)
+
+1. *Harita.* `binding_issues` (`certify/base.py`) `ir_inconsistent`'ı dört yerden yakar: (1) iki given bir sembolü iki
+   değere bağlıyor ve `_certified_compare` farkın işaretini kanıtlıyor; (2) değer sembolün bildirimi ya da söylem bölgesi
+   dışında (`in_domain`: SymPy'nin kendi kesin üyeliği ya da sertifikalı karşılaştırma); (3) given değerlerde yanlış:
+   SymPy'nin ayrıştırmada ya da yerine koymada ilişkiyi `false`'a değerlendirmesi, sonra `relation_holds_at`
+   (sertifikalı işaret + kesin sıfır testi); (7) bildirim ve kısıtlar değişkene nokta bırakmıyor. Kaynak kod okundu
+   (SymPy 1.14 `relational.is_eq`/`_n2`: sayısal karşılaştırma `evalf(2)` değeri `is_comparable` ise; tam sıfır farkın
+   `evalf(2)`'si `0.e-110` gibi karşılaştırılamaz, sonuç değerlendirilmeden kalır) ve her yol sentetik IR'la denendi.
+   Brifin saydığı sınıflar ve bulgu (önce = `e1b716a`):
+   | Mekanizma | Deneme | Önce | Sonra |
+   |---|---|---|---|
+   | Kayan nokta (≈1e-15) | IR'daki ondalıklar `Rational`'a ayrıştırılıyor (`0.6` → 3/5); `sin x = 0.6`, `cos x = 0.8` ile `tan x`, `x = 0.1`, `3x = 0.3` | karar doğru, `ir_inconsistent` yok | aynı |
+   | Sadeleştirmenin özdeşliği sıfıra indirememesi | 150 IR: altı toplam/çarpım ve toplam formülü özdeşliği, rastgele derece/radyan değerlerinde iki sembol sabitli | 144 tutarlı, **6 `given_binding_undecided`**, 0 `ir_inconsistent` | 147 / **3** / 0 |
+   | Aynı değerin iki yazımı (toplam-çarpım) | `a = sin 70° + sin 50°`, `a = √3·cos 10°` | **beş şık UNKNOWN** (`given_binding_undecided`: kanıtla eşit bile olsa çakışma kaydediliyordu) | anahtar CORRECT, dördü INCORRECT |
+   | Derece–radyan | `sin(x°)` (sembol derece işareti) | **ayrıştırma hatası → `layer_exception` → altyapı** (öğe ölçülmüyor) | `x·π/180` okunuyor |
+   | Derecenin IR'da kaybolması | `x = 30`, `sin x = 1/2` | `ir_inconsistent` (sin 30 rad ≠ 1/2, kesin yanlış) | aynı (doğru davranış) |
+   | Özel açı kapalı biçimleri | cos 36°, tan 15°, sin 18°, 20°·40°·80° çarpımları, cos(π/7)'li toplamlar | karar doğru (biri `given_binding_undecided`) | hepsi karar |
+   | Dal / periyot | `x = 5π/6` ile `asin(sin x) = π/6`; `x = 13π/6` ile `sin x = sin(π/6)` | tutarlı (UNKNOWN başka nedenle) | aynı |
+   | Yaklaşık değer geleneği | `sin 37° = 3/5` ("alınız") | `ir_inconsistent` | aynı: kesin yanlış (madde 4) |
+   Hiçbir doğru (kesin) trigonometrik IR'da `ir_inconsistent` yeniden üretilemedi: dört yol da kesin (SymPy'nin kendi
+   kesin değerlendirmesi ya da sertifikalı işaret). Bulunan kusurlar karar vermemek yönünde: kanıtlanabilir eşitlikte
+   `given_binding_undecided` ve derece işaretinde altyapı hatası.
+2. *Sıfır testi.* `equiv.numeric.cyclotomic_zero_test`: π'nin rasyonel katlarında sin/cos/tan/cot/sec/csc değerleri,
+   2, 3, 5, 7, 11, 13'ten kurulan karekökler ve i tek bir devirli cisimde Q(ζ_L) durur (cos(kπ/N) = (z^(kL/2N) + z^(−kL/2N))/2,
+   i = z^(L/4), √2 = z^(L/8) + z^(−L/8), tek asal q için Gauss toplamı √q ya da i√q). İfade rasyonel katsayılı P(z)/Q(z)
+   olur ve Φ_L ζ_L'nin Q üzerindeki minimal polinomu olduğundan değer **tam olarak** Φ_L | P iken sıfırdır (Q ≡ 0 ise
+   tanımsız, karar yok). İki yönde de kesin, milisaniyeler; `exact_zero_test`'te `minimal_polynomial`'dan önce denenir.
+   Başka atom (çıplak π, başka fonksiyon, iç içe kök, 13'ten büyük asal) → None, eski yollar. `normalize.parse.same_value`
+   (bağlama çakışması) simplify'dan sonra bunu dener; `binding_issues` (1) bütün farklar kanıtla 0 ise not düşmez.
+   Aralık aritmetiği ayrıca eklenmedi: `certified_sign` zaten SymPy'nin katı uyarlamalı `evalf`'i (doğruluğu izlenen
+   aralık değerlendirmesi: istenen doğruluk garanti edilemezse `strict` modda hata verir) ile işaret kanıtlıyor ve
+   gürültüden işaret okumuyor (CLAUDE.md ilke 4); eksik olan kesin sıfırdı. Kalan 3 kararsız IR'da SymPy değeri ayrıştırırken iç içe köke çeviriyor (sin(π/15), tan(3π/10)); devirli
+   okuyucu iç içe kökü okumuyor, karar yok (yanlış yok).
+3. *Derece işareti.* `normalize.parse._DEG_SYM_RE`: bir tanımlayıcının derece işareti (`x°`, `alpha°`) sayınınki gibi
+   `π/180` çarpanıdır (`preclean`, `unit_marks`, `without_unit_marks`); bölenin sağında kalan (`180/x°`) eskisi gibi
+   ayrıştırılmaz.
+4. *Bilinçli olarak dışarıda.* "sin 37° = 0,6 alınız" türü yaklaşık değer geleneği kesin yanlış bir eşitliktir; kural
+   gereği `ir_inconsistent` kalır (UNKNOWN). Ayrı bir "yaklaşık given" bayrağı sezgisel bir yakınlık eşiği isterdi;
+   karar kanıtla verilir, eklenmedi. Sabitlenmiş sembollü özdeşlik given'ı (`p = 50°`, `q = 10°`, toplam-çarpım ve
+   `k = sin p + sin q`) `ir_inconsistent` değil ama algebra iki bilinmeyenli aşkın sistem görüp çekiliyor
+   (`transcendental_system_in_several_unknowns`); bağlanan değerleri çözümden önce yerine koymak ayrı bir iş (madde 7 (c)).
+5. *Tuzaklar* (testler): `sin 20° + sin 40° = sin 70°`, `a = sin 70° + sin 50°` ile `a = 2 cos 10°`, `sin 37° = 3/5` ve
+   `x = 30` ile `sin x = 1/2`: dördü de `ir_inconsistent`, beş şık UNKNOWN. Devirli test: yedi özdeşlik True, 1e-30 sapmalı
+   dört yakın değer False, dört başka sınıf None, beş asalda Gauss toplamının işareti.
+
+### §112c — Trigonometri sınıfı için tamlığı kanıtlı yöntem: birim çember sınıfı (A3)
+
+1. *Yöntem* (`sandbox.exactsets._circle_parts`, sınıf (xiii)). Bir çarpan, eğimleri tek bir eğimin rasyonel katları olan
+   doğrusal argümanların sin/cos/tan/cot/sec/csc'sinin rasyonel fonksiyonuysa (x başka yerde geçmiyor): g ortak ölçü
+   (a_j = m_j·g, m_j tam sayı, |m_j| ≤ 24), u = g·x, her fonksiyon çok-açı ve toplam formülleriyle s = sin u, c = cos u'nun
+   rasyonel fonksiyonu (özdeşlik); fazların sinüsü ve kosinüsü kapalı (köklü) olmalı. Pay N(s, c), s² + c² − 1'e göre
+   (s'de monik) kalan A(c)·s + B(c); çember üzerindeki ortak noktalar tam olarak R = B² + A²(c² − 1)'in (bileşke) kökleri
+   c0 ile, A(c0) ≠ 0 ise s0 = −B(c0)/A(c0), A(c0) = B(c0) = 0 ise s0 = ±√(1 − c0²). R'nin her indirgenemez çarpanı f için
+   A(c0) = 0 sorusu "f | A" polinom bölmesiyle kesin cevaplanır; hiçbir nokta yuvarlanmış sayıdan okunmaz. |c0| ≤ 1
+   gerçel kökler u0 = acos(c0) ya da 2π − acos(c0) verir; x'teki sıfırlar u0/g + (2π/|g|)k dizileri. Kutuplar yazıldığı
+   biçimdeki her tan/cot/sec/csc'nin kutbu (ortak paydanın sıfırı bunlardan birinin sıfırıdır), sıfırlardan kesin eşitlikle
+   çıkarılır (`_on_window`). Kimlik (R ≡ 0) ve okunamayan adım `_Unsolved`: küme ConditionSet, karar yok.
+   Pencerede `_on` her noktanın üyeliğini sertifikalı işaretle, `_sorted_unique` çakışanları (iki aileden aynı x, uç
+   nokta) kesin eşitlikle tekilleştirir. Derece: `sin(x°)` argümanı (π/180)x, eğim kesin; sıfırlar derece cinsinden.
+2. *Bağlantı yeri.* Tamlık kanıtını isteyen her yer zaten `exactsets.class_solveset`/`exact_solveset`'i çağırıyor:
+   `algebra._complete_solutions` (verilenli `evaluate`, (i) ve (ii)), `counting._count_roots` (çözüm sayısı),
+   `trig._true_solutions` → `ops.solveset_in` ((iii) `trig_solve`). Sınıf `_factor_sets`'in son seçeneği olarak eklendi;
+   önce okunan sınıflar değişmedi. Eşitsizlik hücreleri de aynı sıfır/kutup listesinden kesildiği için karışık frekanslı
+   eşitsizlikler de okunuyor (ölçülmedi). *Neden z3'e trig değil:* z3'ün gerçel aritmetiği polinomdur; sin/cos'u ancak
+   s² + c² = 1'li yeni değişkenlerle yaklaşık değil tam modelleyebilir, ama x ile (s, c) arasındaki bağ (u0'ın aralıkta
+   kaç kez geçtiği, uç noktalar) yine burada yapılan tam sayma işini ister ve π'yi z3 modelleyemiyor (§108, §109 madde
+   6 (b)). Brifteki tan(x/2) yerine koyması yerine çember parametrelemesi seçildi: x = π + 2kπ'de tanımsız nokta yok,
+   ayrı denetim gerekmiyor.
+3. *Sentetik sınav* (`tests/test_review_112.py`, 34 öğe × 5 şık; her öğenin taklit ettiği gerçek biçim yazılı:
+   (i) 10, (ii) 4, (iii) 4, (iv) 6, (v) 4, tuzak 6). Bağımsız kahin: mpmath 40 basamak, 6007 hücreli ızgara, işaret
+   değişimi ikiye bölme + `findroot`, |f|'nin küçük yerel minimumlarında f ve f' üzerinde `findroot` (çift kök), kutup
+   ifadesi sıfırsa nokta atılır; 34 öğenin 34'ünde öğeye yazılı anahtarı buldu. Sonuç (önce `e1b716a` / sonra):
+   | Öğe | Biçim | Anahtar | Önce | Sonra |
+   |---|---|---|---|---|
+   | i_sin2x_cos_x | i | A | UUUUU | CIIII |
+   | i_cos2x_sin_obtuse | i | B | ICIII | ICIII |
+   | i_cos_sq_sin_third_quadrant | i | C | IICII | IICII |
+   | i_two_solutions_one_value | i | B | ICIII | ICIII |
+   | i_degrees | i | B | UUUUU (altyapı) | ICIII |
+   | ii_pi5_target | ii | A | UUUUU (altyapı) | CIIII |
+   | ii_shift_pi3 | ii | B | UUUUU | ICIII |
+   | ii_triple_angle_pi4 | ii | D | IIICI | IIICI |
+   | ii_x_over_pi (iki çözüm, hedef tek değil) | ii | – | UUUUU | UUUUU |
+   | iii_window_four | iii | A | UUUUU | CIIII |
+   | iii_families_meet_at_ends | iii | B | UUUUU | ICIII |
+   | iii_tan_cot | iii | C | UUUUU | IICII |
+   | iii_general (genel çözüm) | iii | A | UUUUU | CIIII |
+   | count_four | i | C | UUUUU | IICII |
+   | count_ends_closed | i | C | UUUUU | IICII |
+   | count_ends_open | i | A | UUUUU | CIIII |
+   | count_degrees | i | C | UUUUU | IICII |
+   | count_triple | i | C | UUUUU | IICII |
+   | trap_tan_pole (3π/2 tan'ın kutbu) | tuzak | B | UUUUU | ICIII |
+   | trap_double_root | tuzak | C | UUUUU | IICII |
+   | trap_families_meet (0 ve 2π iki aileden) | tuzak | D | UUUUU | IIICI |
+   | trap_end_open | tuzak | A | CIIII | CIIII |
+   | trap_end_closed (uç dahil, iki çözüm) | tuzak | – | UUUUU | UUUUU |
+   | trap_degree_radian (şıkta 2π/3 radyan) | tuzak | B | UUUUU (altyapı) | ICIII |
+   | v_tan_acute | v | A | CIIII | CIIII |
+   | v_sum_cubes | v | A | CIIII | CIIII |
+   | v_cos_double_periodic | v | A | CIIII | CIIII |
+   | v_trap_two_values | v | – | UUUUU | UUUUU |
+   | deg_sin_product | iv | A | CIIII | CIIII |
+   | deg_cos_product | iv | B | ICIII | ICIII |
+   | deg_tan_product | iv | D | IIICI | IIICI |
+   | iv_one_value_written_twice | iv | A | UUUUU | CIIII |
+   | iv_identity_given | iv | B | ICIII | ICIII |
+   | iv_closed_given_true | iv | A | CIIII | CIIII |
+   Tek değerli 31 öğede anahtar CORRECT 13/31 → **31/31** (yüksek iyi); tek değersiz 3 öğede beş şık UNKNOWN önce ve
+   sonra; yanlış şıkta CORRECT **0/139** önce ve sonra (sert kapı; düşük iyi); yanlış şıkta INCORRECT 52 → 124; altyapı
+   sayılan öğe 3 → 0. Öğe başına süre 0,1–9,4 s (en uzun: CRootOf'lu kökler, `i_two_solutions_one_value`, `iii_tan_cot`).
+4. *Gerileme.* Evalset el IR'ı cevap-yalnız (`run_p1 --extraction hand`, 43 öğe, 215 şık): önce ve sonra C 43/43,
+   yanlış şıkların 172'si INCORRECT, 0 UNKNOWN; şık düzeyinde hüküm, bayrak, karar veren katman ve çekilen katman
+   gerekçesi farkı **0/215**. Evalset 280 (`run_eval --no-adversarial`): özet aynı (cevap düzeyi C 150 / I 84 / U 4,
+   çözüm düzeyi FP 1 = `tyt-prob-018`); kayıt düzeyinde süreler dışında (hüküm, güven, ilk kötü adım, çözüm hükmü,
+   bayrak, iz, katmanlar) fark **0/280**.
+5. *Testler (bulut, 4 vCPU, Lean'siz).* `tests/test_review_112.py` 112 test (sınav 34, kahin 34, kapsam 1, A1 4, A2 25, sınıf 14),
+   112 passed. *Ek kaba kuvvet taraması* (sınıfın kendisi, doğrulayıcı dışı): rastgele 2–3 terimli sin/cos/tan(mx [+ faz])
+   polinomları, [0, π], [0, 3π/2], [0, 2π] pencerelerinde `class_solveset` kümesi kahinin kökleriyle karşılaştırıldı:
+   750 denklemde (5 tohum; 450'si π/6, π/4, π/3 fazlı) 737 aynı küme, 13 okunmadı (ConditionSet, karar yok),
+   **uyuşmazlık 0** (düşük iyi). İlk turda tek "uyuşmazlık" kahinin hatasıydı: −sin x − 3 sin²3x − 3 tan²2x + 2'nin 3π/2'deki çift kökünü
+   sekant adımı başka bir kritik noktaya kaçırıyordu (f(3π/2) = 0 elle doğrulandı); kahin f′'nin işaret değiştirdiği
+   aralıkta ikiye bölmeye geçirildi ve taramanın tamamı yeniden koşuldu.
+6. *Gerçek sorularda hâlâ işe yaramayabilecekler (tahmin, ölçülmedi).* (a) Faz sabiti köklü değilse (20°, 40°, 80°
+   gibi π/9'un katları: `sin(x + 20°)` argümanlı denklem) sınıf okumuyor; o öğe UNKNOWN kalır. Hedefte ya da kapalı
+   değerlerde bu açılar sorun değil (devirli sıfır testi). (b) "Çözümlerin toplamı" sorusunun IR'da bir görevi yok: ne
+   `trig_solve` (küme ister) ne `count_roots` (sayı) onu ifade ediyor; IR sınıfı küme şıklarla yazmadıysa UNKNOWN ya da
+   okuma hatası olur. Görev eklemek çıkarım istemini ve önbellek anahtarlarını değiştirir: ayrı karar. (c) Sabitlenmiş
+   sembollü özdeşlik given'ları (§112b madde 4). (d) Aralıksız periyodik denklemde hedef §109 sertifikasına kalır ve
+   π/5 türü iç içe köklü sabitlerde 8 s'yi aşabilir: artık ölçülmüş UNKNOWN, ama UNKNOWN. (e) Gerçek (iv) öğesindeki
+   `ir_inconsistent`'ın yolu bulunamadı: kesin IR'larda dört yol da kesin çıktı; olası açıklamalar IR'ın yaklaşık bir
+   değer geleneğini eşitlik olarak yazması (kural gereği `ir_inconsistent`) ya da bayrağın başka bir katmandan
+   (`algebra.ir_inconsistent_no_solution`, z3 `ir_inconsistent_givens_without_an_instance`) gelmesi. Ayırıcı test:
+   kayıtlı IR'la `MATHVERIFY_LLM_CACHE=replay` ve şık kaydının `abstained` alanı (hangi katman, hangi given).
+7. *Açık kalan.* (a) Gerçek 4 öğe bu ortamda koşulamadı; sahibinin makinesinde kayıtlı IR'larla `replay` (0 $) gerekli.
+   (b) `target_value` gevşetmesi √n'leri ilişkisiz semboller yapıyor (√15 ile √3·√5 arasında bağ yok): üyelik Gröbner'i
+   patlıyor (madde §112a.2); karekökleri tek bir çarpımsal tabana indirmek tasarım, denenmedi. (c) Bağlanan değerleri
+   `algebra`'nın çözümünden önce yerine koymak. (d) Faz sabitleri için CRootOf katsayılı alan (madde 6 (a)).
+8. *Tam takım* (114 dosya, `-n 4`, üç parça, dosya listesi alfabetik üçe bölündü): 3686 passed / 4 skipped /
+   **2 failed** (780 s); 1346 / 89 (61 s); 2500 / 8 (102 s); toplam 7532 passed / 101 skipped / 2 failed (§111: 7428 / 101;
+   fark yeni 106 test, atlamalar aynı). Düşen ikisi `test_d4_d4b_periyodik.py`: `sin x + cos 2x = 0` ve
+   `sin x·cos x = 1/4`'ün "sınıf değil, ConditionSet" beklentisi ve `Q² + sin²x > 0`'ın aynı beklentisi. Sınıf (xiii) artık
+   onları okuyor; dönen kümeler doğru (elle: {π/2, 7π/6, 11π/6}; sin 2x = 1/2'nin [0, 7]'deki beş noktası; Q ile sin x'in
+   ortak sıfırı yalnız π, küme [0, 7] ∖ {π}); beklenti bu kümelere çevrildi, süre sınırı (30 s) korundu. İki dosya
+   (`test_d4_d4b_periyodik.py`, `test_review_112.py`) yeniden: 406 passed. Koşu sürerken `exactsets.py`'nin yalnız modül
+   belgesi (sınıf listesine (xiii) satırı) değişti; davranış aynı.

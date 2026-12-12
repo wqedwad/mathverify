@@ -1164,7 +1164,15 @@ def same_value(a, b) -> bool:
     if a == b:
         return True
     try:
-        return sp.simplify(sp.expand_log(sp.sympify(a) - sp.sympify(b), force=False)) == 0
+        if sp.simplify(sp.expand_log(sp.sympify(a) - sp.sympify(b), force=False)) == 0:
+            return True
+    except Exception:  # noqa: BLE001
+        return False
+    # trigonometric values at rational multiples of pi and square roots: decided exactly in a cyclotomic field
+    # (DECISIONS §112): a = sin 70° + sin 50° next to a = sqrt(3)*cos 10° was two values, and the problem UNKNOWN
+    from ..equiv.numeric import cyclotomic_zero_test
+    try:
+        return cyclotomic_zero_test(sp.sympify(a) - sp.sympify(b)) is True
     except Exception:  # noqa: BLE001
         return False
 
@@ -1309,6 +1317,9 @@ _UNICODE_MAP = {
 _UNI_VALUE_RE = re.compile(r"([0-9)\]])\s*([π∞√∛ℝℤℕ∅])")
 _DEG_NUM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:°|\bderece\b|\bdeg\b)")
 _DEG_PAREN_RE = re.compile(r"\(([^()]*)\)\s*°")
+# a symbol's degree mark, x° (an angle counted in degrees, DECISIONS §112): the same factor pi/180. It was left in the
+# text and the parse raised ("non-ASCII characters"), a layer exception the P1 harness counts as infrastructure
+_DEG_SYM_RE = re.compile(r"(?<![\w.])([A-Za-z_][A-Za-z_0-9]*)\s*°")
 _PCT_RE = re.compile(r"%\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*%")
 # LaTeX's degree mark: latex2sympy drops it, so 30^\circ was the number 30 and \sin(30^\circ) was sin(30) (final
 # attack, G1RK-3); it is read as the plain-text mark is, a factor pi/180
@@ -1322,7 +1333,7 @@ def unit_marks(text) -> frozenset[str]:
     if not isinstance(text, str):
         return frozenset()
     out = set()
-    if _DEG_NUM_RE.search(text) or _DEG_PAREN_RE.search(text) or _LATEX_DEG_RE.search(text):
+    if _DEG_NUM_RE.search(text) or _DEG_PAREN_RE.search(text) or _DEG_SYM_RE.search(text) or _LATEX_DEG_RE.search(text):
         out.add("°")
     if _PCT_RE.search(text) or "\\%" in text:
         out.add("%")
@@ -1333,7 +1344,7 @@ def without_unit_marks(text: str, marks) -> str:
     """`text` with the unit marks `marks` (`unit_marks`) dropped: the plain number each one is the unit of (%20 is 20,
     30° is 30)."""
     if "°" in marks:
-        text = _LATEX_DEG_RE.sub("", _DEG_NUM_RE.sub(r"\1", _DEG_PAREN_RE.sub(r"(\1)", text)))
+        text = _LATEX_DEG_RE.sub("", _DEG_SYM_RE.sub(r"\1", _DEG_NUM_RE.sub(r"\1", _DEG_PAREN_RE.sub(r"(\1)", text))))
     if "%" in marks:
         text = _PCT_RE.sub(lambda m: m.group(1) or m.group(2), text.replace("\\%", ""))
     return text
@@ -1871,6 +1882,7 @@ def preclean(s: str) -> str:
     # a unit mark is a factor too: 1/2% is not 1/(2/100) = 50, 180/2° not 180/(2°) (sibling of G4YO-2)
     s = _DEG_PAREN_RE.sub(lambda m: m.group(0) if _closes_divisor(m.string, m.end(1)) else f"(({m.group(1)})*pi/180)", s)
     s = _DEG_NUM_RE.sub(lambda m: m.group(0) if _closes_divisor(m.string, m.end(1) - 1) else f"(({m.group(1)})*pi/180)", s)
+    s = _DEG_SYM_RE.sub(lambda m: m.group(0) if _closes_divisor(m.string, m.end(1) - 1) else f"(({m.group(1)})*pi/180)", s)
     s = _PCT_RE.sub(lambda m: m.group(0) if m.group(2) and _closes_divisor(m.string, m.end(2) - 1)
                     else f"(({m.group(1) or m.group(2)})/100)", s)
     s = _SQRT_BARE_RE.sub(r"\1(\2)", s)            # "sqrt 3" -> sqrt(3), "∛8" -> cbrt(8)

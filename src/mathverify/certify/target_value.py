@@ -946,9 +946,14 @@ def _check_witness(ctx, pt, eqs, ineqs, target) -> tuple[Any, str, bool]:
 def certify_target(ctx, target, ev: dict) -> tuple[Any, str]:
     """(the certified single value of `target` over the admissible solutions of the givens, "") or (None, why).
     The caller compares the claim with it (CORRECT when proved equal, INCORRECT when proved different). An error of
-    its own is an abstention, never a verdict."""
+    its own is an abstention, never a verdict. It runs only after the algebra route abstained, with its own time
+    budget, so its sandbox calls are an optional attempt (`sandbox.pool.optional_attempt`, DECISIONS §112): a time-out
+    here is the measured abstention `certificate_timeout`, not an infrastructure failure of the check; a worker that
+    did not start or died stays one."""
+    from ..sandbox.pool import optional_attempt
     try:
-        return _certify_target(ctx, target, ev)
+        with optional_attempt("target_value"):
+            return _certify_target(ctx, target, ev)
     except Exception as ex:  # noqa: BLE001
         ev["target_value_error"] = f"{type(ex).__name__}: {str(ex)[:160]}"
         return None, "target_value_error"

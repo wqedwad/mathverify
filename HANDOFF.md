@@ -45,6 +45,10 @@ integrali okuyor; π, sembolik log/exp/cos açık. Kayıtlı okumalarla (`replay
 §109: `certify/target_value.py` çözüm kümesi tamlığı gerekmeden hedefin tek değerini kanıtlar (tam yeniden yazım, kesin tanıkla varlık, radikal üyeliği
 ya da eliminasyonla teklik); yalnız algebra çekildiğinde çalışır. §110: kesilen yanıtlar işaretli terminal kaydı olarak önbellekte, `cache_miss` turu ve
 ayrılan parçayı adlandırır. Örneklemin 34 sorusu artık geliştirme kümesi: kapsam kazancı kullanılmamış ÖSYM öğelerinde ayrıca ölçülür.
+§112 (dal `trig112`, birleşmedi): isteğe bağlı bir sertifika denemesinin zaman aşımı artık ölçülmüş UNKNOWN (`optional_timeouts`), altyapı değil;
+özel açı değerleri devirli cisimde kesin sıfır testiyle karar alıyor; `x°` okunuyor; karışık frekanslı trig denklemleri (birim çember sınıfı) aralıkta
+tam çözülüyor. Sentetik 34 öğe: anahtar CORRECT 13/31 → 31/31, yanlış şık CORRECT 0/139; evalset 0/215, `run_eval` 0/280 fark. Gerçek 4 öğe
+`replay` ile sahibinin makinesinde doğrulanmalı; açıklar DECISIONS §112c madde 6–7.
 
 **10 Aralık dalı (`claude/mathverify-v20a-ve-f3f4`, DECISIONS §95).** V20 (a)'nın beş yanlış onayı ve kilometre taşı panelinin aynı sınıflarda bulduğu
 yenileri kapandı (süreksiz fonksiyonda ekstremum, kuşku sözcükleri, radyan/derece, tanım kümesi öneki, arg); süreklilik listeleri tek modülde

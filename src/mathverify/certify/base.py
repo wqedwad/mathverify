@@ -531,6 +531,8 @@ class Ctx:
         # (1) one symbol, two values
         for s_, vals in clash.items():
             diff = [_certified_compare(vals[0], w) for w in vals[1:]]
+            if all(d == 0 for d in diff):
+                continue                        # proved one value written twice (DECISIONS §112): no issue
             note("ir_inconsistent" if any(d not in (0, None) for d in diff) else "given_binding_undecided",
                  f"{s_} = {', '.join(str(w) for w in vals)}")
         # (2) each value in its symbol's declaration and domain of discourse

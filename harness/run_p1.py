@@ -720,6 +720,12 @@ def cache_calls(rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # UNKNOWN that carries one of these is a failure of the machine the verifier ran on, not of the reading: the item is
 # not a measurement.
 INFRA_FLAGS = ("sandbox_unavailable", "cas_timeout", "cas_worker_died", "layer_exception")
+# DECISIONS §112: the time-out of a call made inside an optional attempt (`sandbox.pool.optional_attempt`: a
+# certificate tried after the needed route abstained, with its own budget, abstaining when it fails) is not an
+# infrastructure failure: the option keeps the needed route's abstention, which is measured, and the time-out is listed
+# in `optional_timeouts` (a coverage that depends on the machine's speed). A worker that did not start or died is
+# infrastructure wherever it happens.
+OPTIONAL_TIMEOUT_EXEMPT = ("cas_timeout",)
 
 
 def option_infra(res, failed: list) -> list[str]:
@@ -727,8 +733,16 @@ def option_infra(res, failed: list) -> list[str]:
     for l in getattr(res, "layers", None) or []:
         flags.update(getattr(l, "flags", None) or [])
     for f in failed:
-        flags.update(getattr(f, "flags", None) or [])
+        fl = set(getattr(f, "flags", None) or [])
+        if getattr(f, "optional", "") and getattr(f, "timed_out", False):
+            fl -= set(OPTIONAL_TIMEOUT_EXEMPT)
+        flags.update(fl)
     return sorted(flags & set(INFRA_FLAGS))
+
+
+def optional_timeouts(failed: list) -> list[str]:
+    """The optional attempts (by name) that ran out of time while the option was verified (DECISIONS §112)."""
+    return sorted({f.optional for f in failed if getattr(f, "optional", "") and getattr(f, "timed_out", False)})
 
 
 def verify_options(ir: dict[str, Any], note_flags: list[str]) -> tuple[dict[str, dict[str, Any]], float]:
@@ -752,9 +766,11 @@ def verify_options(ir: dict[str, Any], note_flags: list[str]) -> tuple[dict[str,
             res = fuse_layers(layers, extra_flags=flags + list(note_flags), started=t0)
         out[L] = p1_metrics.option_record(res, (time.perf_counter() - t0) * 1000)
         out[L]["infra"] = option_infra(res, list(failed))
+        out[L]["optional_timeouts"] = optional_timeouts(list(failed))
         # the failed sandbox calls themselves (function, error, time-out): what an infrastructure UNKNOWN was
         out[L]["sandbox_failures"] = [{"fn": f.fn, "error": str(f.error or "")[:240], "timed_out": bool(f.timed_out),
-                                       "ms": round(f.ms), "flags": list(f.flags or [])} for f in failed]
+                                       "ms": round(f.ms), "flags": list(f.flags or []),
+                                       "optional": getattr(f, "optional", "")} for f in failed]
     return out, (time.perf_counter() - t_all) * 1000
 
 

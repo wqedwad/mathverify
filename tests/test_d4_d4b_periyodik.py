@@ -160,11 +160,17 @@ def test_only_the_exact_classes_give_a_set():
     assert exact_solveset(sp.Eq(Q * sp.sin(sp.sqrt(2) * x), 0), x, W) == sp.FiniteSet(
         0, sp.pi / 3, sp.pi, r2, 2 * r2, 3 * r2)
     assert exact_solveset(Q ** 3 > 0, x, W) == sp.Interval.open(sp.pi / 3, sp.pi)
-    # not a class: a sum of a polynomial and a trigonometric function, two frequencies, sin*cos, exp and
-    # a polynomial, a root
-    for e in (sp.sin(x) + x, sp.sin(x) + sp.cos(2 * x), sp.sin(x) * sp.cos(x) - sp.Rational(1, 4),
-              sp.exp(x) - 3 * x, sp.sqrt(x) - 1 + sp.sin(x)):
+    # not a class: a sum of a polynomial and a trigonometric function, exp and a polynomial, a root
+    for e in (sp.sin(x) + x, sp.exp(x) - 3 * x, sp.sqrt(x) - 1 + sp.sin(x)):
         assert isinstance(exact_solveset(sp.Eq(e, 0), x, W), sp.ConditionSet), e
+    # two frequencies and sin*cos are class (xiii) since DECISIONS §112 (the unit circle, exact resultant): sin x =
+    # 1 or -1/2, and sin 2x = 1/2, on [0, 7]
+    assert exact_solveset(sp.Eq(sp.sin(x) + sp.cos(2 * x), 0), x, W) == sp.FiniteSet(
+        sp.pi / 2, 7 * sp.pi / 6, 11 * sp.pi / 6)
+    st = exact_solveset(sp.Eq(sp.sin(x) * sp.cos(x) - sp.Rational(1, 4), 0), x, W)
+    want = [sp.pi / 12, 5 * sp.pi / 12, 13 * sp.pi / 12, 17 * sp.pi / 12, 25 * sp.pi / 12]
+    assert isinstance(st, sp.FiniteSet) and len(st) == 5
+    assert all(abs(sp.N(a - b, 40)) < 1e-30 for a, b in zip(sorted(st, key=lambda v: sp.N(v, 40)), want))
     # the classes
     assert exact_solveset(sp.Eq(x * sp.sin(x), 0), x, W) == sp.FiniteSet(0, sp.pi, 2 * sp.pi)
     assert exact_solveset(sp.Eq((x - 1) ** 3 * sp.cos(x) ** 3, 0), x, W) == sp.FiniteSet(
@@ -187,7 +193,10 @@ def test_the_work_of_one_call_is_bounded():
     t0 = time.time()
     assert isinstance(exact_solveset(sp.sin(1000 * x) > 0, x, sp.Interval(0, 30)), sp.ConditionSet)
     assert isinstance(exact_solveset(sp.Eq(sp.sin(100000 * x), 0), x, sp.Interval(0, 30)), sp.ConditionSet)
-    assert isinstance(exact_solveset(Q ** 2 + sp.sin(x) ** 2 > 0, x, sp.Interval(0, 7)), sp.ConditionSet)
+    # a sum of squares of two frequencies of one angle is class (xiii) since DECISIONS §112: 0 only where sin x = 0
+    # and Q = 0, at pi; read in bounded time all the same
+    assert exact_solveset(Q ** 2 + sp.sin(x) ** 2 > 0, x, sp.Interval(0, 7)) == sp.Union(
+        sp.Interval.Ropen(0, sp.pi), sp.Interval.Lopen(sp.pi, 7))
     assert time.time() - t0 < 30
 
 
