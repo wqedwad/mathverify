@@ -9,9 +9,11 @@ Three exam forms ask something other than the single value of a target:
     not", a form on a task kind that has no reading of it): the question is then not the one the certificates would
     answer, and the option is UNKNOWN.
 
-The source is the IR's own English restatement `question_en`, which the extractor writes for every question: IRs
-extracted with today's prompt carry the form only there (layer (a) of §113; the prompt is not changed, so recorded
-extractions replay unchanged). Only the asking sentence is read, and only fixed phrases.
+Two sources, read independently and required to agree:
+  * explicit task params `aggregate` (product | sum | count | max | min) and `option_property` (attainable |
+    unattainable | must_hold | may_hold), which the extraction prompt documents since §113 (layer (b));
+  * the IR's own English restatement `question_en`, which the extractor writes for every question (layer (a): IRs
+    extracted before §113 carry the form only there). Only the asking sentence is read, and only fixed phrases.
 
 A form read from the restatement is never a reason to certify by itself: the certificate `certify.value_set` proves
 the form's statement (a witness for "can be", an unsatisfiable system or a complete value set for "cannot be", a
@@ -208,17 +210,51 @@ def read_restatement(text: str | None) -> QuestionForm | None:
 
 
 # ------------------------------------------------------------------------------------------------ the IR
+def _explicit(params: dict) -> QuestionForm | None:
+    agg = params.get("aggregate")
+    prop = params.get("option_property")
+    agg = agg.strip().lower() if isinstance(agg, str) and agg.strip() else agg
+    prop = prop.strip().lower() if isinstance(prop, str) and prop.strip() else prop
+    if agg in (None, "", "none") and prop in (None, "", "none"):
+        return None
+    if agg not in (None, "", "none") and prop not in (None, "", "none"):
+        return QuestionForm("unrepresented", source="params", reason="aggregate_and_option_property",
+                            trace=f"aggregate={agg}; option_property={prop}")
+    if agg not in (None, "", "none"):
+        if agg not in AGGREGATES:
+            return QuestionForm("unrepresented", source="params", reason="unknown_aggregate", trace=str(agg))
+        return QuestionForm("aggregate", agg, source="params", trace=f"aggregate={agg}")
+    if prop not in PROPERTIES:
+        return QuestionForm("unrepresented", source="params", reason="unknown_option_property", trace=str(prop))
+    return QuestionForm("property", prop, source="params", trace=f"option_property={prop}")
+
+
 def read_form(ir) -> QuestionForm | None:
     """The question's form (see the module), or None for a plain question. `ir` is a ProblemIR."""
-    form = read_restatement(getattr(ir, "question_en", None))
+    params = ir.task.params or {}
+    exp = _explicit(params)
+    said = read_restatement(getattr(ir, "question_en", None))
+    if exp is not None and exp.kind == "unrepresented":
+        return exp
+    if said is not None and said.kind == "unrepresented":
+        return said
+    if exp is not None and said is not None:
+        # "could be" names a value the target takes: for value options attainable and may_hold are one property (the
+        # certificate refuses attainability of a relation option)
+        same = {"attainable": "may_hold"}
+        if (exp.kind, same.get(exp.op, exp.op)) != (said.kind, same.get(said.op, said.op)):
+            return QuestionForm("unrepresented", source="both", reason="params_and_restatement_disagree",
+                                trace=f"{exp.trace} | {said.trace}")
+        form = QuestionForm(exp.kind, exp.op, noun=said.noun, obj=said.obj, source="both",
+                            trace=f"{exp.trace} | {said.trace}")
+    else:
+        form = exp or said
     if form is None:
         return None
-    if form.kind == "unrepresented":
-        return form
     kind = ir.task.kind
     if kind == "evaluate":
         return form
-    if form.kind == "aggregate" and form.op in _REPRESENTED_BY_KIND.get(kind, set()):
+    if form.kind == "aggregate" and form.op in _REPRESENTED_BY_KIND.get(kind, set()) and form.source == "question_en":
         return None                 # the task kind itself is the form (a count kind counts, an extremum maximizes)
     return QuestionForm("unrepresented", form.op, source=form.source, reason=f"form_not_read_for_task_kind_{kind}",
                         trace=form.trace)

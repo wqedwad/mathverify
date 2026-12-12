@@ -49,7 +49,8 @@ PARAM_DOC = (
     "expr, var, equation, inequality, to, side, integrand, a, b, f, at, order, interval, which, object, "
     "p1, p2, p, center, point (lists [x, y]), radius, line, slope, lo, hi, distinct, points (list), "
     "constraints (list), target, space (JSON string), predicate, event, recurrence, initial (list of "
-    "'index=value'), index, name, term, op, matrix, eigenvalue, A, dep, x, y, bounds (list of 'var=lo..hi'), rel_tol"
+    "'index=value'), index, name, term, op, matrix, eigenvalue, A, dep, x, y, bounds (list of 'var=lo..hi'), rel_tol, "
+    "aggregate, option_property"
 )
 
 IR_SCHEMA = _obj({

@@ -60,6 +60,9 @@ You do NOT solve the problem. The IR states the problem exactly as posed; it nev
 - linalg: params op = inverse (matrix) | eigenvalues (matrix; answer_shape set) | eigenvector (matrix, eigenvalue) | solve_system (A, b as "(30, 88)") | matrix_expr (expr); answer_shape expression unless noted.
 - proof / unsupported: only when nothing above fits; explain in assumptions.
 
+Questions about ALL values, and option-filtering questions (evaluate only; leave both params out otherwise):
+- aggregate = product | sum | count | max | min when the question asks for the product / sum / number / largest / smallest of ALL the values a quantity can take ("m'nin alabileceği değerlerin çarpımı", "a + b'nin alabileceği kaç farklı değer"): expr is that quantity itself (m, a + b), never the product or sum written out; the aggregate runs over its DISTINCT values on all solutions of the givens, so state every condition on those solutions in givens/constraints (distinct real roots, integrality, ranges).
+- option_property = unattainable | attainable | must_hold | may_hold for "aşağıdakilerden hangisi ... olamaz" (unattainable: the option is a value expr never takes), "... olabilir" (attainable), "kesinlikle doğrudur / her zaman doğrudur / hangisi doğrudur" (must_hold), "doğru olabilir" (may_hold). Options that are statements are written as relations (a > b, a + b = 7, x != 3) in the declared symbols.
 Decision rules: a quantity asked from several relations -> evaluate (never solve_equation with more than one given). "kaç ... vardır" -> a count kind. "en büyük/en küçük değeri" over an interval -> extremum; "yerel" -> local_*. Coordinates present -> evaluate/equation_of, no coordinates -> synthetic_geometry.
 
 ## Multiple choice

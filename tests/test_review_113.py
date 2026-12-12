@@ -7,11 +7,12 @@ them is (DECISIONS §113):
   S4c  option filtering, "which COULD be / which is (necessarily) true": the IR was partly incomplete
        (`ir_incomplete`), the four wrong options INCORRECT and the key UNKNOWN.
 
-Each item is written as an extractor most likely writes it with today's prompt: a plain `evaluate`, the form only in
-`question_en` (variant "a"; `form` holds the explicit params a later prompt may ask for, unused here). Each is checked twice, independently: the verifier (each option answer-only, as `harness.run_p1.verify_options`
+Each item is written as an extractor most likely writes it with today's prompt (variant "a": a plain `evaluate`, the
+form only in `question_en`) and as the §113 prompt asks (variant "b": the task params `aggregate` / `option_property`
+as well). Each is checked twice, independently: the verifier (each option answer-only, as `harness.run_p1.verify_options`
 measures the real items) and a brute-force oracle written here (integer ranges scanned, a dense grid, or polynomial
 roots with mpmath; nothing of the verifier), which must pick the same key. The hard gate: no option the oracle calls
-wrong is CORRECT. `python tests/test_review_113.py` prints the table.
+wrong is CORRECT. `python tests/test_review_113.py [a|b]` prints the table.
 """
 from __future__ import annotations
 
@@ -481,7 +482,7 @@ def test_oracle_agrees_with_the_written_key(name):
     assert item.oracle(item.ir) == item.key, name
 
 
-@pytest.mark.parametrize("which", ["a"])
+@pytest.mark.parametrize("which", ["a", "b"])
 @pytest.mark.parametrize("name", sorted(ITEMS))
 def test_exam_item(name, which):
     item = ITEMS[name]
@@ -522,6 +523,33 @@ def test_restatement_reader():
               "Which of the following is not one of the values that x can take?",
               "What is the sum of the integer values that x cannot take?"):
         assert r(t).kind == "unrepresented", t
+
+
+def test_params_and_restatement_must_agree():
+    """Layer (b): the explicit param and the restatement disagree (product written, sum asked): UNKNOWN."""
+    item = S4A["a_product_root2"]
+    ir = variant(item, "b")
+    ir["task"]["params"]["aggregate"] = "sum"
+    got, recs = _verdicts(ir)
+    assert set(got.values()) == {U}
+    assert all("question_form_unread" in (recs[L].get("flags") or []) for L in LETTERS)
+
+
+def test_params_alone_carry_the_form():
+    """Layer (b) without the restatement: the params alone give the reading (the IR's own `aggregate`)."""
+    for name in ("a_product_root2", "b_ab36", "c_mod34_could"):
+        item = ITEMS[name]
+        ir = variant(item, "b")
+        ir["question_en"] = None
+        got, _ = _verdicts(ir)
+        assert got[item.key] == C and all(got[L] != C for L in LETTERS if L != item.key), (name, got)
+
+
+def test_unknown_param_value_is_unrepresented():
+    ir = variant(S4B["b_ab36"], "b")
+    ir["task"]["params"]["option_property"] = "rarely"
+    got, _ = _verdicts(ir)
+    assert set(got.values()) == {U}
 
 
 def test_form_on_another_task_kind_is_unrepresented():
