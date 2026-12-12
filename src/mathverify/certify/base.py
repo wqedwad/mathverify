@@ -27,6 +27,8 @@ class Ctx:
     seed: int = 0
     timeout: float = 8.0
     cache: dict[str, Any] = field(default_factory=dict)
+    # the answer certificates' context of an `evaluate` with givens (`givens_ctx`, DECISIONS §111)
+    target_as_requirement: bool = False
 
     # ---- symbols / domains ------------------------------------------------
     def sym(self, name: str) -> sp.Symbol:
@@ -1078,6 +1080,12 @@ class Ctx:
                 srcs.append(params[k])
         if kind == "evaluate" and not params.get("expr") and self.ir.unknown_of_interest:
             srcs.append(self.ir.unknown_of_interest)
+        # the answer certificates' context of an `evaluate` with givens (`givens_ctx`, DECISIONS §111): the target's
+        # conditions restrict nothing there; its convention markers stay (a point where its value is a convention is a
+        # candidate neither kept nor dropped, §80: Σ_{k=1}^{n} k at n = -2 with n**2 = 4), and so does a target defined
+        # nowhere
+        target_src = self.target_source() if self.target_is_a_requirement() else None
+        from .domain import is_convention
         conds: list[Any] = []
         nowhere: set = set()
         found: dict[str, list[str]] = {"undefined": [], "undecided": []}
@@ -1092,6 +1100,8 @@ class Ctx:
         for s_ in srcs:
             cs, nw = written_definedness(s_, self.ns, pins)
             nowhere |= nw
+            if s_ == target_src and s_ not in self.ir.givens:
+                cs = [c for c in cs if is_convention(c)]
             conds += [c for c in cs if c not in conds]
             note(s_, self._undefined_constant(s_, pins))
         # a condition on the variable restricts it as written too: the givens of a limit (its own expression stays
@@ -1112,7 +1122,13 @@ class Ctx:
             # x**2 = 1/4 under it as a constraint; x + 0*tan(acot(2) + acot(1/2)) > 0, defined nowhere, too
             # (attack on d4e round 3, D4E3-YO-3)
             note(s_, self._undefined_constant(s_, pins))
-        cs, nw, calls = self._function_call_conditions(srcs)
+        restricting = [t for t in srcs if t != target_src or t in self.ir.givens]
+        cs, nw, calls = self._function_call_conditions(restricting)
+        if target_src is not None and target_src not in restricting:
+            # the target's calls of the problem's functions: their conventions only (see above)
+            tcs, tnw, tcalls = self._function_call_conditions([target_src])
+            cs = cs + [c for c in tcs if is_convention(c)]
+            nw, calls = nw | tnw, calls + tcalls
         nowhere |= nw
         conds += [c for c in cs if c not in conds]
         for c in calls:
@@ -1135,6 +1151,69 @@ class Ctx:
         self.cache["written_undefined"] = found["undefined"]
         self.cache["written_undecided"] = [u for u in found["undecided"] if u not in found["undefined"]]
         return conds, nowhere
+
+    def target_is_a_requirement(self) -> bool:
+        """In the context `givens_ctx` gives: the target's definedness is a requirement, not a restriction (DECISIONS
+        §111), and `written_conditions` leaves the target's conditions out (its convention markers apart)."""
+        return self.target_as_requirement and self.ir.task.kind == "evaluate" and bool(self.ir.givens)
+
+    def givens_ctx(self) -> "Ctx":
+        """The context the ANSWER certificates of an `evaluate` with givens read the admissible solutions in
+        (DECISIONS §111): the question "the value of t where the givens hold" has one answer only when t has a value
+        at EVERY admissible solution of the givens. Read as a restriction (the target's written conditions in
+        `domain_for`, `var_constraints`), a solution where t has no value was silently dropped: x**2 = 1 gave
+        1/(x - 1) = -1/2, sin x = 1 or 1/2 on (0, pi) gave |tan x| = sqrt(3)/3 (review of §109, F2). Here
+        `domain_for` and `var_constraints` hold the givens, the declarations and the givens' own definedness, and each
+        certificate proves `target_conditions` at every admissible solution or abstains. The verifier's own context
+        keeps the old reading: a step is refuted only at a point where everything the problem writes has a value
+        (`sqrt(x - y)` with x + y = 10 keeps the step x >= 5, `test_step_refuter_k4`). Itself for any other task."""
+        if not (self.ir.task.kind == "evaluate" and self.ir.givens) or self.target_as_requirement:
+            return self
+        key = "givens_ctx"
+        g = self.cache.get(key)
+        if g is None:
+            g = Ctx(ir=self.ir, ns=self.ns, seed=self.seed, timeout=self.timeout, target_as_requirement=True)
+            self.cache[key] = g
+        return g
+
+    def target_source(self) -> str | None:
+        """The text of the `evaluate` target (`params["expr"]`, else `unknown_of_interest`)."""
+        params = self.ir.task.params or {}
+        src = params.get("expr") or self.ir.unknown_of_interest
+        return src if isinstance(src, str) else None
+
+    def target_conditions(self) -> list[Any] | None:
+        """The `evaluate` target's definedness conditions AS WRITTEN (principle 12; `definedness_conditions` of
+        `parse_as_written`), every one, the closed ones and the convention markers included; None when the target
+        cannot be read that way (a caller abstains). See `target_is_a_requirement`."""
+        key = "target_conditions"
+        if key not in self.cache:
+            from .domain import definedness_conditions
+            src = self.target_source()
+            e = None
+            if src is not None:
+                try:
+                    e = parse_as_written(src, self.ns)
+                except Exception:  # noqa: BLE001
+                    e = None
+            pins = self.parameter_pins()
+            if e is not None and pins:
+                # a value a given fixes is put in first, as `written_conditions` does (TAN-09): it holds at every
+                # admissible point, and 1/(x**2 - a) under the integral is defined once a = -1
+                try:
+                    with sp.evaluate(False):
+                        e = substitute_free(e, pins)
+                except Exception:  # noqa: BLE001 - read without the values (stricter)
+                    pass
+            out = None if e is None else list(definedness_conditions(e, None))
+            if out is not None and self.ir.functions:
+                # its calls of the problem's functions: each body's own conditions at the call's arguments
+                fc, fnw, fcalls = self._function_call_conditions([src])
+                out += [c for c in fc if c not in out]
+                if fnw or fcalls:
+                    out.append(sp.false)
+            self.cache[key] = out
+        return self.cache[key]
 
     def written_undefined(self) -> list[str]:
         """The problem's expressions that are undefined AS WRITTEN with no variable left to choose:

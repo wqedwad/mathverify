@@ -199,6 +199,10 @@ _MEANING_FLAGS |= {"set_difference_ambiguous"}
 # the elimination route does not take (an argmax point, an interval, a second equation); a task's params of the wrong
 # type (DECISIONS §108). Each concerns what the IR asks, so another layer's template would pick a reading: meaning
 _MEANING_FLAGS |= {"tuple_target", "multivariable_extremum", "malformed_params"}
+# the target-value certificate's abstentions on a reading (DECISIONS §111): a binomial/factorial term whose rewrite
+# holds only off the convention points the problem has (C(n, k) read as 0 or undefined), a target not proved defined at
+# every admissible solution of the givens (the strict reading of the guarantee): another layer's template picks one
+_MEANING_FLAGS |= {"binomial_convention_region", "target_undefined_somewhere"}
 _NOTE_FLAGS |= {"set_difference_readings_agree"}
 # the layers of `verifier.verify_layers`: a CORRECT one of them grounds is theirs, whatever the others abstained on
 _DETERMINISTIC_LAYERS = ("certify.", "intake.", "steps.", "mc.", "ir.", "router", "sanity")

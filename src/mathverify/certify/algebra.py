@@ -970,6 +970,33 @@ def _admissible_solutions(ctx: Ctx, ev: dict):
 _SEQUENCES = (tuple, list, sp.Tuple)
 
 
+def _target_undefined_at(ctx: Ctx, sols: list, ev: dict):
+    """None when the `evaluate` target is PROVED defined at every admissible solution (each of its written
+    conditions, `Ctx.target_conditions`, decided true there exactly), else the abstention (DECISIONS §111): a
+    solution where the target has no value leaves no single value, and one where it is not proved defined decides
+    nothing. The admissible solutions come from the givens alone (`Ctx.target_is_a_requirement`)."""
+    from .target_value import _at, _closed_truth, _norm_condition
+    from .domain import is_convention
+    conds = ctx.target_conditions()
+    if conds is None:
+        return unknown(LAYER, "target_definedness_unread", 0, ev, flags=["target_undefined_somewhere"])
+    # its convention markers stay in `written_conditions`: a solution where its value is a convention was held
+    # undecided already (`_filter_solutions`, §80)
+    conds = [c for c in conds if not is_convention(c)]
+    for s_ in sols:
+        for c in conds:
+            try:
+                h = _closed_truth(_at(_norm_condition(c), s_))
+            except Exception:  # noqa: BLE001
+                h = None
+            if h is not True:
+                ev["target_undefined_at"] = {"solution": {str(k): str(v) for k, v in s_.items()}, "condition": str(c),
+                                             "holds": h}
+                return unknown(LAYER, "target_undefined_somewhere" if h is False
+                               else "target_definedness_undecided", 0, ev, flags=["target_undefined_somewhere"])
+    return None
+
+
 def _scalar_components(v) -> list | None:
     """The entries of a flat tuple or list of SymPy scalars ((4, 3), [x, y + 1]), or None: a nested one (a matrix
     written as rows), a set, a relation or a text entry is no tuple of values."""
@@ -1019,7 +1046,7 @@ def _verify_evaluate_tuple(ir, ctx: Ctx, t, target, claimed, ev: dict, rel_tol, 
         value = comps
         ev["method"] = "direct_componentwise"
     else:
-        good, err = _admissible_solutions(ctx, ev)
+        good, err = _admissible_solutions(ctx.givens_ctx(), ev)
         if err:
             alt = _by_target_value(ctx, comps, cl, err, ev, t, None, None)
             return alt if alt is not None else err
@@ -1028,6 +1055,9 @@ def _verify_evaluate_tuple(ir, ctx: Ctx, t, target, claimed, ev: dict, rel_tol, 
             v = [sp.simplify(c.subs(s_)) for c in comps]
             if any(x.free_symbols for x in v):
                 return unknown(LAYER, "target_not_determined_by_equations", 0, ev)
+            und = _target_undefined_at(ctx.givens_ctx(), [s_], ev)
+            if und is not None:
+                return und
             if not any(all(scalar_equal(a, b) is True for a, b in zip(v, u)) for u in values):
                 values.append(v)
         ev["target_values"] = [str(tuple(v)) for v in values]
@@ -1073,10 +1103,13 @@ def _by_target_value(ctx: Ctx, targets: list, claims: list, err, ev: dict, t, re
     tv: dict[str, Any] = {}
     values = []
     for tg in targets:
-        v, why = certify_target(ctx, tg, tv)
+        v, why = certify_target(ctx.givens_ctx(), tg, tv)
         if v is None:
             tv["reason"] = why
             err.evidence["target_value"] = tv
+            # a convention the relaxation cannot read, a target not proved defined at every admissible solution
+            # (DECISIONS §111): said on the abstention, beside its own flags
+            err.flags = list(err.flags or []) + [f for f in tv.get("flags", []) if f not in (err.flags or [])]
             return None
         values.append(v)
     ev2 = dict(ev)
@@ -1153,7 +1186,7 @@ def _verify_evaluate(ir, solution, ctx: Ctx, t):
             ev["reversed_range_at"] = {str(s_): str(ctx.reversed_region(s_)) for s_ in dom}
             return unknown(LAYER, "reversed_range_candidate", 0, ev)
     else:
-        good, err = _admissible_solutions(ctx, ev)
+        good, err = _admissible_solutions(ctx.givens_ctx(), ev)
         if err:
             alt = _by_target_value(ctx, [target], [claimed], err, ev, t, rel_tol, abs_tol)
             return alt if alt is not None else err
@@ -1164,6 +1197,9 @@ def _verify_evaluate(ir, solution, ctx: Ctx, t):
                 # the equations alone do not pin the target (integrality/inequalities may);
                 # this is NOT evidence of an incomplete IR — z3 decides that (E7)
                 return unknown(LAYER, "target_not_determined_by_equations", 0, ev)
+            und = _target_undefined_at(ctx.givens_ctx(), [s_], ev)
+            if und is not None:
+                return und
             if not any(scalar_equal(v, u) is True for u in values):
                 values.append(v)
         ev["target_values"] = [str(v) for v in values]

@@ -416,19 +416,45 @@ def verify(ir, solution, ctx: Ctx):
                         # an option of another shape is not read (a partial answer '4' for '(x, y)')
                         options[letter] = sp.Tuple(*oc) if oc is not None and len(oc) == len(tcomps) else None
             try:
-                cons = _constraints(ctx)
+                # the admissible solutions of the givens alone (Ctx.givens_ctx, DECISIONS §111)
+                cons = _constraints(ctx.givens_ctx())
             except _DomainUntranslatable as e:
                 return unknown(LAYER, f"domain_of_discourse_not_translatable: {e}")
-            # the target must be defined at the solution (1/√a with a = 0 has no value)
+            # the target must be defined at EVERY solution of the givens (DECISIONS §111): each of its conditions
+            # (as written, `Ctx.target_conditions`, and SymPy's form's) proved, the givens with its negation
+            # unsatisfiable. Before §111 they joined the constraints, so a solution where the target has no value
+            # was silently dropped (x**2 - 4xy = 0, y != 0: x/y + y/x = 17/4, though x = 0 solves the givens)
+            tconds = ctx.givens_ctx().target_conditions()
+            if tconds is None:
+                return unknown(LAYER, "target_definedness_unread", flags=["target_undefined_somewhere"])
+            from .target_value import _norm_condition
+            from .domain import is_convention
+            # its convention markers stay in the constraints (`Ctx.written_conditions`, §80)
+            tconds = [_norm_condition(c) for c in tconds if not is_convention(c)]
             for v in ctx.syms():
                 for part in (tcomps or [target]):
                     for c in definedness_conditions(part, v):
-                        if c not in cons:
-                            cons.append(c)
+                        if c not in tconds and not is_convention(c):
+                            tconds.append(c)
+            held = set(cons) | {_norm_condition(c) for c in cons}
+            proved_defined = []
+            for c in tconds:
+                if c is sp.true or c in held:
+                    continue
+                st, m = _check(cons, syms_info, [sp.Not(c)], 4000)
+                if st == "unsupported":
+                    return unknown(LAYER, f"z3_unsupported: {m}", flags=["z3_unsupported"])
+                if st != "unsat":
+                    ev["target_condition"] = {"condition": str(c), "status": st}
+                    return unknown(LAYER, "target_undefined_somewhere" if st == "sat" else "target_definedness_undecided",
+                                   t.ms, ev, flags=["target_undefined_somewhere"])
+                proved_defined.append(c)
+            # proved at every solution: z3 reads them beside the givens (its division is total)
+            cons += proved_defined
             carry = bool(options) and tcomps is None and any(v is None and _leading_number(ir.options[k]) is not None
                                           and sp.simplify(_leading_number(ir.options[k]) - claimed) == 0
                                           for k, v in options.items())
-            enum, enum_ev = _enumerate_integer_functions(ctx, cons + [target])
+            enum, enum_ev = _enumerate_integer_functions(ctx.givens_ctx(), cons + [target])
             if enum is not None and enum_ev:
                 cons, target = enum[:-1], enum[-1]
                 ev["integer_functions"] = enum_ev

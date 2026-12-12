@@ -32,10 +32,22 @@ certifies that without listing the solutions:
 Everything algebraic runs in the sandbox worker under a time limit; a time-out is an abstention. Inexact input
 (a Float), an odd root of a base that may be negative (a convention), a held form other than a polynomial integral,
 a symbol the IR does not declare, and a target atom that needs a definedness condition the givens do not carry:
-abstention."""
+abstention.
+
+The review of §109 (DECISIONS §111): (F1) a binomial/factorial-family term with a symbol whose convention region
+(§80) is not empty is an abstention (`_convention_rewrite`): the factorial ratio of binomial(n, k) holds only for
+0 <= k <= n, not where C(n, k) is read as 0; a literal k over a symbol whose domain and convention region are natural
+numbers is exact under every reading and stays (`_exact_on_conventions`). (F2) The admissible set is the givens' own
+(`Ctx.target_is_a_requirement`: the target's written conditions are not in `domain_for`), and every written
+definedness condition of the target (`Ctx.target_conditions`, as written, inside sin/cos arguments too) is proved at
+every admissible point (`_target_conditions`, then `_definedness_proved` on the givens' relaxation without the
+relations and signs only the target's root and |u| atoms carry), else `target_undefined_somewhere`. (F3) The witness
+search stops at a deadline of `_WITNESS_DEADLINE_TIMEOUTS` sandbox time limits and after `_MAX_UNDECIDED_STREAK`
+candidates in a row that no exact check decided."""
 from __future__ import annotations
 
 import itertools
+import time
 from math import lcm
 from typing import Any
 
@@ -54,6 +66,11 @@ class Abstain(Exception):
 # no condition from the givens
 _TOTAL = (sp.sin, sp.cos, sp.exp, sp.Abs, sp.atan, sp.sinh, sp.cosh, sp.tanh, sp.floor, sp.ceiling)
 _MAX_WITNESS_TRIES = 40
+# the witness search (DECISIONS §111): a total deadline of this many sandbox time limits, and a stop after this many
+# candidates in a row that no exact check decided (one candidate's checks are sequential sandbox calls in the main
+# process: 40 of them took 525 s on sec(x)**2 = 7/5 and found no witness)
+_WITNESS_DEADLINE_TIMEOUTS = 3
+_MAX_UNDECIDED_STREAK = 4
 _SMALL_VALUES = [S(1), S(2), S(3), S(1) / 2, S(5), S(-1), S(-2), S(1) / 3, S(7), S(10)]
 
 
@@ -73,6 +90,12 @@ class _Relaxer:
         self.partial: set = set()                      # atoms that carry a definedness condition
         self.exp_den: dict[tuple, int] = {}            # (prime, m) -> lcm of exponent denominators
         self.fact_min: dict[Any, int] = {}             # factorial family m -> smallest offset
+        # the target's phase (DECISIONS §111): a root or |u| atom first written by the target or by one of its
+        # definedness conditions holds its relation (r**q*den = num, a**2*den**2 = num**2) and its sign only where
+        # the target is defined, so the proofs of the target's definedness do not read either
+        self.unsafe = False
+        self.unsafe_rels: list = []
+        self.unsafe_atoms: set = set()
         self._n = 0
 
     def _new(self, key, kind: str, name: str):
@@ -189,7 +212,7 @@ class _Relaxer:
                 if r not in self.partial:
                     self.partial.add(r)
                     num, den = sp.fraction(sp.together(self.walk(base)))
-                    self.rels.append(sp.expand(r ** ex.q * den - num))
+                    self._rel(sp.expand(r ** ex.q * den - num), r)
                 return r ** ex.p
             a = self._new(("fn", e), "fn", "f")
             self.partial.add(a)
@@ -207,7 +230,7 @@ class _Relaxer:
             if a not in self.arg:
                 self.arg[a] = e.args[0]
                 num, den = sp.fraction(sp.together(self.walk(e.args[0])))
-                self.rels.append(sp.expand(a ** 2 * den ** 2 - num ** 2))
+                self._rel(sp.expand(a ** 2 * den ** 2 - num ** 2), a)
             return a
         if isinstance(e, sp.factorial):
             j, m = _int_offset(e.args[0])
@@ -224,6 +247,13 @@ class _Relaxer:
         if not isinstance(e, _TOTAL):
             self.partial.add(a)
         return a
+
+    def _rel(self, r, atom):
+        """A relation of a root or |u| atom: valid where its argument is defined (see `unsafe`)."""
+        self.rels.append(r)
+        if self.unsafe:
+            self.unsafe_rels.append(r)
+            self.unsafe_atoms.add(atom)
 
     def _const(self, e):
         if e.is_Rational:
@@ -254,6 +284,10 @@ class _Relaxer:
         return a
 
     # --- signs on the admissible region -----------------------------------------------
+    def sign_of_defined(self, v) -> str | None:
+        """`sign_of_symbol` for the proofs of the target's definedness: no sign for an atom only the target writes."""
+        return None if v in self.unsafe_atoms else self.sign_of_symbol(v)
+
     def sign_of_symbol(self, v) -> str | None:
         """'+' (> 0), '0+' (>= 0), '-', '0-' at every admissible point, or None."""
         if v in self.unknowns:
@@ -447,10 +481,12 @@ def _proved_nonzero(f, gens, ring_gens, D, sign_of, consts=(), values=None) -> b
     return True
 
 
-def certify_worker(eqs, target, value, unknowns, domains):
+def certify_worker(eqs, target, value, unknowns, domains, conds=()):
     """Sandbox worker: is `value` the only value of `target` at the admissible points of `eqs`? Returns
     (True, route, evidence) when proved, (False, reason, evidence) otherwise. `value` is the target at an exact
-    admissible witness the caller checked. Pure algebra on the relaxation (module docstring)."""
+    admissible witness the caller checked. `conds`: the target's definedness conditions as written that the caller
+    left to the algebra; each must be proved at every admissible point (`_definedness_proved`), else
+    `target_undefined_somewhere` (DECISIONS §111). Pure algebra on the relaxation (module docstring)."""
     ev: dict[str, Any] = {}
     R = _Relaxer(unknowns, domains)
     try:
@@ -467,6 +503,7 @@ def certify_worker(eqs, target, value, unknowns, domains):
         for e in g_rw:
             R.scan(e, givens=True)
         R.scan(t_rw, givens=False)
+        c_pre = [_rewrite_condition(R, c) for c in conds]
         gens, dens = [], []
         for e in g_rw:
             num, den = _num_den(R.walk(e))
@@ -474,6 +511,10 @@ def certify_worker(eqs, target, value, unknowns, domains):
                 gens.append(num)
             dens.append(den)
         given_atoms = set(R.atoms.values())
+        n_given_rels = len(R.rels)
+        # the target's phase: its definedness conditions, then the target (see _Relaxer.unsafe)
+        R.unsafe = True
+        c_rw = [_walk_condition(R, cr) for cr in c_pre]
         tr = R.walk(t_rw)
         target_partial = {a for a in R.partial if a not in given_atoms}
         if target_partial:
@@ -511,6 +552,15 @@ def certify_worker(eqs, target, value, unknowns, domains):
     sign_of = R.sign_of_symbol
     if _empty(gens + [1 - z * D], [*ring, z], consts, R.value):
         return False, "relaxed_system_inconsistent", ev
+    # the target defined at EVERY admissible point (DECISIONS §111): each condition proved on the givens' relaxation
+    # alone (the relations of the givens' atoms and the total ones, never a relation or a sign only the target's
+    # atoms carry: |tan x| as a**2*cos**2 = sin**2 has no point where cos x = 0, and would hide that pole)
+    unsafe = {sp.expand(r) for r in R.unsafe_rels} - {sp.expand(r) for r in R.rels[:n_given_rels]}
+    gens_def = [g for g in gens if g not in unsafe]
+    for c, cw in zip(conds, c_rw):
+        if not _definedness_proved(cw, gens_def, ring, D, R.sign_of_defined, consts, R.value):
+            ev["target_condition_not_proved"] = str(c)
+            return False, f"target_undefined_somewhere: {c}", ev
     if not _proved_nonzero(Q, gens, ring, D, sign_of, consts, R.value):
         return False, "target_denominator_may_vanish", ev
     vn, vd = _num_den(vr)
@@ -565,6 +615,85 @@ def certify_worker(eqs, target, value, unknowns, domains):
     ev["route"] = "elimination"
     ev["target_sign"] = t_sign
     return True, "elimination", ev
+
+
+# ---------------------------------------------------------------------------
+# the target's definedness (DECISIONS §111)
+# ---------------------------------------------------------------------------
+_REL_FLIP = {sp.StrictLessThan: sp.StrictGreaterThan, sp.LessThan: sp.GreaterThan}
+
+
+def _rewrite_condition(R, c):
+    """A definedness condition rewritten and scanned (before any walk: the scan fixes the exponent denominators the
+    walk reads): ('and'|'or', parts) or (op, g) with op one of '!=', '>', '>=' for g op 0. Raises Abstain on a form
+    it does not read."""
+    if isinstance(c, (sp.And, sp.Or)):
+        return ("and" if isinstance(c, sp.And) else "or", [_rewrite_condition(R, a) for a in c.args])
+    if isinstance(c, (sp.StrictLessThan, sp.LessThan)):
+        c = _REL_FLIP[type(c)](c.rhs, c.lhs, evaluate=False)
+    op = {sp.Ne: "!=", sp.StrictGreaterThan: ">", sp.GreaterThan: ">="}.get(type(c))
+    if op is None:
+        raise Abstain(f"definedness_condition_unread: {c}")
+    g = R.rewrite(sp.expand(c.lhs - c.rhs))
+    R.scan(g, givens=False)
+    return (op, g)
+
+
+def _walk_condition(R, cr):
+    """The rewritten condition in relaxed form: ('and'|'or', parts) or (op, N, Dn) for N/Dn op 0."""
+    if cr[0] in ("and", "or"):
+        return (cr[0], [_walk_condition(R, a) for a in cr[1]])
+    N, Dn = _num_den(R.walk(cr[1]))
+    return (cr[0], N, Dn)
+
+
+def _definedness_proved(cw, gens, ring, D, sign_of, consts, values) -> bool:
+    """The relaxed condition holds at every point of the relaxed variety of `gens` off D = 0 that comes from an
+    admissible point where the condition's own subexpressions are defined (their conditions are proved apart):
+    a sign from the signs of the variables, no common zero (!=), or every real value of N/Dn on the variety (the
+    real roots of the elimination polynomial m(T), each a real value an admissible point can give) satisfies it."""
+    from ..equiv.numeric import certified_sign
+    if cw[0] in ("and", "or"):
+        parts = [_definedness_proved(p, gens, ring, D, sign_of, consts, values) for p in cw[1]]
+        return all(parts) if cw[0] == "and" else any(parts)
+    op, N, Dn = cw
+    if N == 0:
+        return op == ">="
+    if not (N.free_symbols & set(ring)) and not (Dn.free_symbols & set(ring)):
+        s = certified_sign((N / Dn).xreplace(values))
+        return s in ((1, -1) if op == "!=" else (1,) if op == ">" else (1, 0))
+    sn = _const_or_poly_sign(N, ring, sign_of)
+    sd = _const_or_poly_sign(Dn, ring, sign_of)
+    s = _ratio_sign(sn, sd)
+    if op == "!=" and s in ("+", "-"):
+        return True
+    if op == ">" and s == "+":
+        return True
+    if op == ">=" and s in ("+", "0+"):
+        return True
+    if op == "!=" and _proved_nonzero(N, gens, ring, D, sign_of, consts, values):
+        return True
+    # elimination: every real value of the condition's expression on the variety
+    T, z = sp.Dummy("T"), sp.Dummy("z")
+    try:
+        G = sp.groebner(gens + [T * Dn - N, 1 - z * D * Dn], z, *[v for v in ring if v not in consts], T, *consts,
+                        order="lex", domain=sp.QQ)
+    except Exception:  # noqa: BLE001
+        return False
+    if _is_one(G):
+        return True
+    cands = [g for g in G.exprs if T in g.free_symbols and not (g.free_symbols - {T} - set(consts))]
+    if not cands:
+        return False
+    m = min(cands, key=lambda g: (sp.degree(g, T), sp.count_ops(g)))
+    roots = _real_roots(m, T, values)
+    if roots is None:
+        return False
+    for r in roots:
+        sr = certified_sign(r)
+        if sr not in ((1, -1) if op == "!=" else (1,) if op == ">" else (1, 0)):
+            return False
+    return True
 
 
 def _linear_in_one_unknown(tr, unknowns):
@@ -757,52 +886,61 @@ def _member(dom, val) -> bool | None:
     return in_domain(dom, val)
 
 
-def _admissible_point(ctx, pt) -> bool:
+def _admissible_point(ctx, pt) -> bool | None:
     """Every variable of the point in its domain of discourse and outside the regions where a value of the problem is
-    a convention (§80), every declared and written condition decided true there. Only a proof admits the point."""
+    a convention (§80), every declared and written condition decided true there. Only a proof admits the point:
+    True, False (a check decided against it) or None (a check left undecided)."""
     for v in ctx.syms():
         if v not in pt:
             continue
-        if _member(ctx.domain_for(v), pt[v]) is not True:
-            return False
+        m = _member(ctx.domain_for(v), pt[v])
+        if m is not True:
+            return m
         conv = ctx.convention_region(v)
-        if conv.is_empty is not True and _member(conv, pt[v]) is not False:
-            return False
+        if conv.is_empty is not True:
+            m = _member(conv, pt[v])
+            if m is not False:
+                return None if m is None else False
     for c in ctx.var_constraints():
         try:
             h = _at(c, pt)
         except Exception:  # noqa: BLE001
-            return False
-        if _closed_truth(h) is not True:
-            return False
+            return None
+        t = _closed_truth(h)
+        if t is not True:
+            return t
     return True
 
 
-def _check_witness(ctx, pt, eqs, ineqs, target) -> tuple[Any, str]:
-    """(target value, "") at an exact admissible point, or (None, why). Every given, inequality, domain and written
-    condition is decided exactly at the point (certify.domain.relation_holds_at, algebra._filter_solutions)."""
+def _check_witness(ctx, pt, eqs, ineqs, target) -> tuple[Any, str, bool]:
+    """(target value, "", False) at an exact admissible point, or (None, why, undecided): `undecided` when an exact
+    check gave no answer (a time-out, a sign not certified), not a disproof. Every given, inequality, domain and
+    written condition is decided exactly at the point (certify.domain.relation_holds_at, algebra._filter_solutions)."""
     from .domain import relation_holds_at
     from ..equiv.numeric import exact_equal
     d = sp.Dummy("_w")
     if any(getattr(v, "free_symbols", None) or sp.sympify(v).has(sp.Float) for v in pt.values()):
-        return None, "point_not_closed"
+        return None, "point_not_closed", False
     for e in eqs:
-        if relation_holds_at(_at(e, pt), d, 0) is not True:
-            return None, "given_not_proved_at_point"
+        h = relation_holds_at(_at(e, pt), d, 0)
+        if h is not True:
+            return None, "given_not_proved_at_point", h is None
     for iq in ineqs:
-        if _closed_truth(_at(iq, pt)) is not True:
-            return None, "inequality_not_proved_at_point"
-    if not _admissible_point(ctx, pt):
-        return None, "domain_not_proved_at_point"
+        h = _closed_truth(_at(iq, pt))
+        if h is not True:
+            return None, "inequality_not_proved_at_point", h is None
+    h = _admissible_point(ctx, pt)
+    if h is not True:
+        return None, "domain_not_proved_at_point", h is None
     try:
         v = sp.simplify(target.xreplace(pt))
     except Exception:  # noqa: BLE001
-        return None, "target_not_evaluated"
+        return None, "target_not_evaluated", True
     if v.free_symbols or v.has(sp.oo, -sp.oo, sp.zoo, sp.nan) or v.has(sp.Float):
-        return None, "target_not_closed_at_point"
+        return None, "target_not_closed_at_point", False
     if v.is_real is not True and exact_equal(sp.im(v), 0) is not True:
-        return None, "target_not_real_at_point"
-    return v, ""
+        return None, "target_not_real_at_point", False
+    return v, "", False
 
 
 def certify_target(ctx, target, ev: dict) -> tuple[Any, str]:
@@ -814,6 +952,155 @@ def certify_target(ctx, target, ev: dict) -> tuple[Any, str]:
     except Exception as ex:  # noqa: BLE001
         ev["target_value_error"] = f"{type(ex).__name__}: {str(ex)[:160]}"
         return None, "target_value_error"
+
+
+# the binomial/factorial family: the relaxation's rewrites of these (the polynomial of binomial(n, k), the factorial
+# ratio of binomial(n, k), a factorial family's product) hold only where 0 <= k <= n (or the argument is a natural
+# number), not on the points where C(n, k) is read as 0 or as undefined (DECISIONS §80)
+_COMB = (sp.binomial, sp.factorial, sp.factorial2, sp.subfactorial, sp.FallingFactorial, sp.RisingFactorial)
+
+
+def _exact_on_conventions(n, ctxs) -> bool:
+    """binomial(t, k) with a literal k >= 0 and t = s + c (c an integer), s ranging over integers with t >= 0 on its
+    domain and convention region in every context: its polynomial t(t - 1)...(t - k + 1)/k! is C(t, k) for t >= k and
+    0 (the convention's value) for 0 <= t < k, and the reading "undefined" only takes those points out. Exact under
+    every reading, so C(n, 2) = 10 with n a positive integer keeps its certificate (the convention point n = 1 is no
+    solution under any reading)."""
+    if not isinstance(n, sp.binomial):
+        return False
+    t, k = n.args
+    if not (k.is_Integer and k >= 0):
+        return False
+    c, rest = sp.sympify(t).as_coeff_Add()
+    if not (c.is_Integer and isinstance(rest, sp.Symbol)):
+        return False
+    for cx in ctxs:
+        for u in (cx.domain_for(rest), cx.convention_region(rest)):
+            if not _integers_at_least(u, -c):
+                return False
+    return True
+
+
+def _integers_at_least(u, lo) -> bool:
+    """Every element of the set `u` an integer >= lo, proved part by part (SymPy leaves Complement(N, Range(2, oo))
+    undecided against an interval)."""
+    try:
+        if u.is_empty is True:
+            return True
+        if isinstance(u, sp.Union):
+            return all(_integers_at_least(a, lo) for a in u.args)
+        if isinstance(u, sp.Complement):
+            return _integers_at_least(u.args[0], lo)
+        if isinstance(u, sp.Intersection):
+            return any(_integers_at_least(a, lo) for a in u.args)
+        return u.is_subset(S.Integers) is True and u.is_subset(sp.Interval(lo, sp.oo)) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _convention_rewrite(ctxs, exprs) -> str | None:
+    """A binomial/factorial-family term with a symbol whose convention region is not empty (F1 of the review of §109,
+    DECISIONS §111): the description of the first one, None when there is none. binomial(10, r) = binomial(10, r + 2)
+    with r a natural number was certified r = 4 through the factorial ratio, though r = 11, 12, ... solve it where
+    C(10, r) is read as 0."""
+    for e in exprs:
+        for n in sp.preorder_traversal(e):
+            if not (isinstance(n, _COMB) and n.free_symbols):
+                continue
+            if _exact_on_conventions(n, ctxs):
+                continue
+            for s_ in sorted(n.free_symbols, key=str):
+                for cx in ctxs:
+                    if cx.convention_region(s_).is_empty is not True:
+                        return f"{n} ({s_})"
+    return None
+
+
+def _norm_condition(c):
+    """A definedness condition with its unevaluated arithmetic evaluated (`x - 1*1 > 0` as written)."""
+    with sp.evaluate(True):
+        if isinstance(c, (sp.And, sp.Or)):
+            return c.func(*[_norm_condition(a) for a in c.args])
+        if isinstance(c, sp.core.relational.Relational):
+            return c.func(sp.expand(c.lhs), sp.expand(c.rhs))
+        if isinstance(c, sp.Contains):
+            return sp.Contains(sp.expand(c.args[0]), c.args[1], evaluate=False)
+        return c
+
+
+def _contains_proved(c, gctx, given_conds) -> bool:
+    """A membership condition of the target (a factorial's argument a natural number, ...) proved at every admissible
+    point: the givens write it; a factorial of the target above the smallest one of its family the givens write; its
+    argument's image over the domain of its one symbol lies in the set."""
+    arg, S_ = c.args
+    if S_ == S.Naturals0:
+        j, m = _int_offset(arg)
+        for g in given_conds:
+            if isinstance(g, sp.Contains) and g.args[1] == S.Naturals0:
+                j0, m0 = _int_offset(g.args[0])
+                if m0 == m and j0 <= j:
+                    return True
+    fs = arg.free_symbols
+    if len(fs) == 1:
+        v = next(iter(fs))
+        try:
+            return sp.imageset(sp.Lambda(v, arg), gctx.domain_for(v)).is_subset(S_) is True
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+def _target_conditions(ctx) -> tuple[list | None, str]:
+    """The target's definedness conditions AS WRITTEN (principle 12, `Ctx.target_conditions`) that are not yet proved
+    at every admissible point, for the worker; (None, why) when one is closed and not true, is a convention of a point
+    the admissible set may hold, or cannot be read. Proved here: a condition the givens write themselves (the
+    admissible set keeps only points where it holds), a membership (`_contains_proved`), a condition on one symbol
+    whose solution set holds that symbol's admissible domain. `ctx.domain_for` is the givens' own here
+    (`Ctx.target_is_a_requirement`)."""
+    from ..sandbox.exactsets import at_risk
+    from .domain import is_convention, DEFINEDNESS_UNDECIDED, NO_VALUE
+    gctx = ctx
+    raw = ctx.target_conditions()
+    if raw is None:
+        return None, "target_definedness_unread"
+    if any(c in (DEFINEDNESS_UNDECIDED, NO_VALUE) for c in raw):
+        return None, "target_undefined_somewhere: definedness_undecided"
+    given_conds = {_norm_condition(c) for c in gctx.written_conditions()[0]}
+    left = []
+    for c0 in raw:
+        c = _norm_condition(c0)
+        if c is sp.true or c is True:
+            continue
+        if not getattr(c, "free_symbols", None):
+            if _closed_truth(c) is True:
+                continue
+            return None, f"target_undefined_somewhere: {c0}"
+        if is_convention(c):
+            # the target's value is a convention at a point the admissible set may hold (0**0, C(n, k) outside
+            # 0 <= k <= n, an odd root of a negative base): two readings, no single value
+            if len(c.free_symbols) > 1 or any(ctx.convention_region(s_).is_empty is not True
+                                              for s_ in c.free_symbols):
+                return None, f"target_convention_point: {c0}"
+            continue
+        if c in given_conds:
+            # the givens write it themselves: no admissible point fails it (the target's own conditions are not in
+            # `written_conditions` here, its convention markers apart, read above)
+            continue
+        if isinstance(c, sp.Contains):
+            if _contains_proved(c, gctx, given_conds):
+                continue
+            return None, f"target_undefined_somewhere: {c0}"
+        if len(c.free_symbols) == 1 and isinstance(c, sp.core.relational.Relational):
+            v = next(iter(c.free_symbols))
+            try:
+                if not at_risk(c, v):
+                    sol = sp.solveset(c, v, S.Reals)
+                    if not sol.has(sp.ConditionSet) and gctx.domain_for(v).is_subset(sol) is True:
+                        continue
+            except Exception:  # noqa: BLE001
+                pass
+        left.append(c)
+    return left, ""
 
 
 def _certify_target(ctx, target, ev: dict) -> tuple[Any, str]:
@@ -829,43 +1116,66 @@ def _certify_target(ctx, target, ev: dict) -> tuple[Any, str]:
     syms = sorted({s_ for s_ in declared if any(s_ in e.free_symbols for e in eqs)}, key=str)
     if target.free_symbols - set(syms):
         return None, "target_symbol_not_in_equations"
+    # the admissible set: the givens, the declarations and the givens' own definedness, never the target's
+    # (DECISIONS §111): `ctx.domain_for` leaves the target out for `evaluate` with givens
+    if not ctx.target_is_a_requirement():
+        return None, "target_not_a_requirement"
     for s_ in syms:
         if ctx.domain_for(s_).is_subset(S.Reals) is not True:
             # the elimination route reads only the real roots of m(T): a complex unknown takes the others
             return None, "unknown_not_real"
+    conv = _convention_rewrite((ctx,), [*rels, target])
+    if conv is not None:
+        ev["flags"] = ["binomial_convention_region"]
+        return None, f"binomial_convention_region: {conv}"
+    conds, why = _target_conditions(ctx)
+    if conds is None:
+        ev["flags"] = ["target_undefined_somewhere"]
+        return None, why
+    ev["target_conditions_to_prove"] = [str(c) for c in conds]
     timeout = ctx.timeout
+    deadline = time.monotonic() + _WITNESS_DEADLINE_TIMEOUTS * timeout
     w = None
     value = None
     tried = 0
+    streak = 0
     last = ""
     for pt in _witness_candidates(ctx, eqs, syms, timeout, ev):
         if tried >= _MAX_WITNESS_TRIES:
             break
+        if time.monotonic() > deadline:
+            ev["witness_tries"] = tried
+            return None, f"witness_deadline{': ' + last if last else ''}"
         tried += 1
-        v, why = _check_witness(ctx, pt, eqs, ineqs, target)
+        v, why, undecided = _check_witness(ctx, pt, eqs, ineqs, target)
         if v is not None:
             w, value = pt, v
             break
         last = why
+        streak = streak + 1 if undecided else 0
+        if streak >= _MAX_UNDECIDED_STREAK:
+            ev["witness_tries"] = tried
+            return None, f"witness_undecided_streak: {last}"
     if w is None:
         ev["witness_tries"] = tried
         return None, f"no_admissible_witness{': ' + last if last else ''}"
     ev["witness"] = {str(k): str(v) for k, v in w.items()}
     ev["witness_value"] = str(value)
-    # the signs and domains the elimination route excludes values with: a point where a value of the problem is a
-    # convention (C(-2, 2) = 3 or undefined, §80) stays in, so an exclusion holds under every reading
+    # the signs and domains the elimination route excludes values with, from the givens alone: a point where a value
+    # of the problem is a convention (C(-2, 2) = 3 or undefined, §80) stays in, so an exclusion holds under every
+    # reading, and so does a point where the target has no value (§111)
     domains = {}
     for s_ in syms:
         dom = ctx.domain_for(s_)
-        conv = ctx.convention_region(s_)
-        if conv.is_empty is not True:
-            dom = sp.Union(dom, conv)
+        conv_r = ctx.convention_region(s_)
+        if conv_r.is_empty is not True:
+            dom = sp.Union(dom, conv_r)
         single = [g for g in ineqs if g.free_symbols == {s_}]
         if single:
             cut = ctx.cut_by(s_, dom, single)
             dom = cut if cut is not None else dom
         domains[s_] = dom
-    r = sb_run("mathverify.certify.target_value:certify_worker", eqs, target, value, syms, domains,
+    r = sb_run("mathverify.certify.target_value:certify_worker", eqs, target, value, syms, domains, conds,
                timeout=timeout)
     if not r.ok:
         ev["certificate_error"] = str(r.error)[:200]
@@ -873,6 +1183,8 @@ def _certify_target(ctx, target, ev: dict) -> tuple[Any, str]:
     ok, how, cev = r.value
     ev["certificate"] = {k: v for k, v in cev.items()}
     if not ok:
+        if how.startswith("target_undefined_somewhere"):
+            ev["flags"] = ["target_undefined_somewhere"]
         return None, how
     ev["method"] = f"target_value_{how}"
     return value, ""

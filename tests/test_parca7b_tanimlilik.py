@@ -235,7 +235,10 @@ def test_an_undecided_solution_is_not_dropped():
     ir = _ir("evaluate", {"expr": "x + gcd(x, 2) - gcd(2, x)"}, X, ["(x - pi - E)*(x - 1/2) = 0"])
     r = verify(ir, _sol("1/2"))
     assert r.verdict != "CORRECT"
-    assert any((layer.evidence or {}).get("reason") == "solution_membership_undecided" for layer in r.layers)
+    # DECISIONS §111: the target's condition (x rational, gcd) no longer restricts the solutions of an `evaluate` with
+    # givens; it is a requirement, undecided at pi + E, so the solution is still not dropped (it was
+    # `solution_membership_undecided` while the condition was read as a restriction)
+    assert any((layer.evidence or {}).get("reason") == "target_definedness_undecided" for layer in r.layers)
 
 
 @pytest.mark.parametrize("ir,claim,kind,verdict", [

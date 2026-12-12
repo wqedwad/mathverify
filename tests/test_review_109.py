@@ -106,6 +106,75 @@ CASES = {
     # n! = 120 for an unbounded n: the relaxation has no link between n and n! (DECISIONS §108 (d), unchanged)
     "factorial_unbounded": (_evaluate("n", [_var("n", "positive_integer")], ["factorial(n) = 120"],
                                       _o("5", "4", "6", "120", "24")), ALL_U),
+    # --- the review of §109 (DECISIONS §111) ---
+    # F1: C(10, r) = C(10, r + 2) holds at r = 4 and, where C(10, r) is read as 0 (r > 10, §80), at r = 11, 12, ...;
+    # the factorial ratio of a non-literal lower index holds only for 0 <= r <= 10. Observed A CORRECT, B..E INCORRECT
+    "binomial_convention_lower_index": (_evaluate("r", [_var("r", "nonneg_integer")],
+                                                  ["binomial(10, r) = binomial(10, r + 2)"],
+                                                  _o("4", "11", "12", "3", "5")), ALL_U),
+    # the same with r an integer: r = -3, -4, ... solve it too where C(10, r) is read as 0 below 0
+    "binomial_convention_integer": (_evaluate("r", [_var("r", "integer")], ["binomial(10, r) = binomial(10, r + 2)"],
+                                              _o("4", "-3", "11", "3", "5")), ALL_U),
+    # F2: a target without a value at one admissible solution of the givens has no single value (strict reading):
+    # (a) tan x*cot x at sin x = 0 (the Mul cancels to 1 after tan = sin/cos, cot = cos/sin)
+    "undefined_tan_cot_cancels": (_evaluate("tan(x)*cot(x)", X, ["sin(x)*(2*sin(x) - 1) = 0"],
+                                            _o("1", "0", "2", "-1", "1/2")), ALL_U),
+    "undefined_tan_squared_cancels": (_evaluate("tan(x)**2*cos(x)**2 + cos(x)**2", X, ["cos(x)**2 = cos(x)"],
+                                                _o("1", "0", "2", "-1", "1/2")), ALL_U),
+    "undefined_tan_cos_cancels": (_evaluate("tan(x)*cos(x) - sin(x) + 5", X, ["sin(2*x) = 0"],
+                                            _o("5", "0", "4", "6", "1")), ALL_U),
+    # (b) the root inside sin/cos has no value where cos x = -sqrt(3)/2
+    "undefined_inside_sin_argument": (_evaluate("sin(sqrt(cos(x)))**2 + cos(sqrt(cos(x)))**2 + sin(x)", X,
+                                                ["sin(x) = 1/2"], _o("3/2", "1", "1/2", "2", "0")), ALL_U),
+    # (c) |tan x| at x = pi/2 (sin x = 1): the target's own |u| relation took the pole out of the variety
+    "undefined_abs_tan_pole": (_evaluate("Abs(tan(x))", [_var("x", "real", ["x > 0", "x < pi"])],
+                                         ["2*sin(x)**2 - 3*sin(x) + 1 = 0"],
+                                         _o("sqrt(3)/3", "1", "sqrt(3)", "0", "2")), ALL_U),
+    # the same on the certificate's own route (a periodic given): cos x = 0 solves cos x**2 = cos x, and
+    # a**2*cos**2 = sin**2 has no such point, so |tan x| = 0 was "proved" on the cos x = 1 points alone (A CORRECT
+    # at 7a94bd5)
+    "undefined_abs_tan_periodic": (_evaluate("Abs(tan(x))", X, ["cos(x)**2 = cos(x)"], _o("0", "1", "2", "-1", "1/2")),
+                                   ALL_U),
+    "undefined_tan_cot_closed_interval": (_evaluate("tan(x) + cot(x)", [_var("x", "real", ["x >= 0", "x <= pi/2"])],
+                                                    ["2*sin(x)**2 - 3*sin(x) + 1 = 0"],
+                                                    _o("4*sqrt(3)/3", "2", "sqrt(3)", "1", "4")), ALL_U),
+    # (d) x = 0 solves x**2 - 4xy = 0 with y != 0, and y/x has no value there
+    "undefined_pole_of_quotient": (_evaluate("x/y + y/x", [_var("x"), _var("y")], ["x**2 - 4*x*y = 0", "y != 0"],
+                                             _o("17/4", "4", "1/4", "2", "0")), ALL_U),
+    # the strict reading on the solved route and on z3 too (Ctx.target_is_a_requirement): x = 1 solves x**2 = 1, and
+    # 1/(x - 1) has no value there (A CORRECT -1/2 at 7a94bd5, the target's condition x != 1 dropped the solution)
+    "undefined_pole_at_a_listed_solution": (_evaluate("1/(x - 1)", X, ["x**2 = 1"], _o("-1/2", "1/2", "0", "1", "2")),
+                                            ALL_U),
+    "undefined_pole_of_a_problem_function": (dict(_evaluate("f(x)", X, ["x**2 = 1"], _o("-1/2", "1/2", "0", "1", "2")),
+                                                  functions=[{"name": "f", "expr": "1/(x - 1)", "args": ["x"]}]),
+                                             ALL_U),
+    # positive controls: the target defined at every admissible solution, proved, still certified
+    "defined_pole_excluded_by_a_given": (_evaluate("1/(x - 1)", X, ["x**2 = 1", "x < 1"],
+                                                   _o("-1/2", "1/2", "0", "1", "2")), KEY_A),
+    "defined_problem_function_excluded": (dict(_evaluate("f(x)", X, ["x**2 = 1", "x < 1"],
+                                                         _o("-1/2", "1/2", "0", "1", "2")),
+                                               functions=[{"name": "f", "expr": "1/(x - 1)", "args": ["x"]}]), KEY_A),
+    "defined_tan_plus_cot": (_evaluate("tan(x) + cot(x)", X, ["tan(x) = 2"], _o("5/2", "2", "1/2", "-5/2", "4")),
+                             KEY_A),
+    "defined_positive_denominator": (_evaluate("1/(1 + cos(x)**2)", X, ["sin(x) = 1/3"],
+                                               _o("9/17", "9/8", "17/9", "1/2", "3/4")), KEY_A),
+    "defined_abs_tan_open_quarter": (_evaluate("Abs(tan(x))", [_var("x", "real", ["x > 0", "x < pi/2"])],
+                                               ["2*sin(x)**2 - 3*sin(x) + 1 = 0"],
+                                               _o("sqrt(3)/3", "1", "sqrt(3)", "0", "2")), KEY_A),
+    "defined_quotient_both_nonzero": (_evaluate("x/y + y/x", [_var("x"), _var("y")],
+                                                ["x**2 - 4*x*y = 0", "x != 0", "y != 0"],
+                                                _o("17/4", "4", "1/4", "2", "0")), KEY_A),
+    # the reviewer's missing adversarial cases: a value excluded by a NEGATIVE sign (x > 0, y < 0: x/y = -2, not 2)
+    "pi_squares_negative_branch": (_evaluate("x/y", [_var("x", "positive_real"), _var("y", "real", ["y < 0"])],
+                                             ["pi*x**2 = 4*pi*y**2"], _o("-2", "2", "4", "-1/2", "pi")), KEY_A),
+    # integrality on the membership route: n**2 + n - 3 = 0 has no natural root, yet n**2 + n = 3 on the whole
+    # (complex) variety; a membership without an admissible witness would certify 3
+    "membership_no_natural_point": (_evaluate("n**2 + n", [_var("n", "positive_integer")],
+                                              ["factorial(n + 1)/factorial(n - 1) = 3"], _o("3", "2", "6", "12", "0")),
+                                    ALL_U),
+    # x = -2 solves the combined (x - 1)/(x - 7) = 1/3 but no logarithm has a value there: no real solution
+    "log_difference_extraneous": (_evaluate("x", [_var("x")], ["log(x - 1, 3) - log(x - 7, 3) = -1"],
+                                            _o("-2", "2", "8", "10", "-1")), ALL_U),
 }
 
 
@@ -171,3 +240,48 @@ def test_signs_of_atoms_and_unknowns():
     assert R2.sign_of_symbol(s2) == "+" and R2.sign_of_symbol(c2) == "-"
     assert tv._poly_sign(x ** 2 + 3 * x + 1, [x], lambda v: "+") == "+"
     assert tv._poly_sign(x ** 2 - 3 * x, [x], lambda v: "+") is None
+
+
+# --- F3 of the review (DECISIONS §111): the witness search has a deadline and stops on undecided candidates ---
+def _ctx_and_target(ir):
+    from mathverify.ir import ProblemIR
+    from mathverify.certify.base import make_ctx
+    d = {k: v for k, v in ir.items() if k != "options"}
+    ctx = make_ctx(ProblemIR.from_dict(d))
+    return ctx.givens_ctx(), ctx.expr(d["task"]["params"]["expr"])
+
+
+def test_witness_search_stops_after_undecided_candidates(monkeypatch):
+    calls = []
+
+    def undecided(*a, **k):
+        calls.append(1)
+        return None, "given_not_proved_at_point", True
+    monkeypatch.setattr(tv, "_check_witness", undecided)
+    ctx, target = _ctx_and_target(CASES["sin_plus_cos"][0])
+    v, why = tv.certify_target(ctx, target, {})
+    assert v is None and why.startswith("witness_undecided_streak"), why
+    assert len(calls) == tv._MAX_UNDECIDED_STREAK
+
+
+def test_witness_search_deadline(monkeypatch):
+    monkeypatch.setattr(tv, "_WITNESS_DEADLINE_TIMEOUTS", 0)
+    ctx, target = _ctx_and_target(CASES["sin_plus_cos"][0])
+    v, why = tv.certify_target(ctx, target, {})
+    assert v is None and why.startswith("witness_deadline"), why
+
+
+def test_witness_search_time_bound_on_an_undecided_given():
+    """sec(x)**2 = 7/5 with 0 < x < pi/2 as givens: every candidate's check is a chain of sandbox calls that decide
+    nothing. At 7a94bd5 one option took 525 s on a loaded machine (40 candidates) and five options did not finish in
+    900 s here; the search now stops at about 3 sandbox time limits. The value is not certified either way."""
+    import time
+    from mathverify.verifier import verify_layers
+    ir = _evaluate("tan(2*x)", X, ["sec(x)**2 = 7/5", "x > 0", "x < pi/2"],
+                   _o("2*sqrt(10)/3", "sqrt(10)/3", "2*sqrt(10)/5", "sqrt(10)", "-2*sqrt(10)/3"))
+    t0 = time.perf_counter()
+    layers, _ = verify_layers(ir, {"claimed_answer": {"kind": "value", "option": "B"}, "steps": []})
+    elapsed = time.perf_counter() - t0
+    alg = next(lr for lr in layers if lr.layer == "certify.algebra")
+    assert alg.verdict == "unknown"
+    assert elapsed < 90, elapsed

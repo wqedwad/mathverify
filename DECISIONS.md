@@ -74,6 +74,7 @@ Handoff §0/§10: yalnızca **F0 + F1-TYT + F1-AYT**, LLM katmanı yok (§11/1).
     **Ek (23 Eylül 2026).** Adım taramasının raporu, kaçırılan bozuk adımlar için ölçülmeyen sabit bir cümle basıyordu ("çözücünün kendi sembolü (`t`, `u`) ya da çözümsüz öncüller"). Tek tek kontrol edildiğinde doğru çıktı (5 `undeclared_symbol`, semboller n, a, t, u, t; 1 çözümsüz öncül, `tyt-den-003`), ama yeni bir kaçırma türü fark edilmezdi. Artık neden adım katmanının kendi kanıtından okunup raporlanır. Bilerek kabul edilen nedenler `ACCEPTED_MISS_REASONS`'tadır: `undeclared_symbol` ve `premises_have_no_solution`. İkincisi yalnız altın cevap boş kümeyse verilir, çünkü `premises_inconsistent_or_unsolved` tek başına bir çözücü başarısızlığını da gizleyebilir. Başka bir nedenle kaçırılan adım `check.py --full`'daki "nedeni açıklanmayan kaçırılan bozuk adım" kapısını düşürür (hedef 0; ilk ölçüm 0/6). Teste bağlı: `tests/test_soundness_fuzz.py`.
 
 31. **Tanımlılık, ifadenin yazıldığı biçimden okunur.** SymPy ayrıştırırken ifadeyi kendiliğinden sadeleştirir (`x/x` → 1, `sqrt(x)**2` → x, `x**2/x` → x, `log(x) − log(x)` → 0) ve tanımsız noktalar daha hiçbir koşul okunmadan kaybolur. Ölçüm (23 Eylül 2026, doğrudan `verify`): "`x/x`, `√x²`, `(x−1)/(x−1)`, `x²/x`, `log x − log x`'in tanım kümesi ℝ", "`x²/x = 0`'ın çözüm kümesi {0}", "`(√x)² = −1`'in çözüm kümesi {−1}", "`x/x > 0` bütün ℝ'de" ve "x = 0'da `x/x` = 1" CORRECT (0.99–0.995) alıyordu. İlk dört türün doğru cevapları INCORRECT alıyordu. Aynı tuzak türevde ("`(x²/x)'` 0'da 1"), ekstremumda ("[−1, 1]'de `x/x − x²`'nin maksimumu 1", hiç ulaşılmıyor) ve seride ("Σ_{k=−1}^{1} k/k = 3") de vardı. Kural: problemin ifadeleri, yalnız tanımlılık için, sadeleştirme kapalıyken bir kez daha okunur (`normalize.parse.parse_as_written` → `certify.domain.written_definedness`). Koşullar `Ctx.domain_for`'a (tek değişkenli) ve `Ctx.var_constraints`'e (her sayıda değişken) girer; türev, ekstremum ve seri kendi bölgesini `written_undefined_in` ile sınar ve tanımsız nokta varsa karar vermez. *Reddedilen:* ayrıştırmayı tümüyle sadeleştirmesiz yapmak; çözücüler ve eşdeğerlik motoru kanonik biçim bekliyor, değer için normal ayrıştırma korunur. `limit` bilerek dışarıda (lim x→0 x/x = 1 doğrudur); kaldırılabilir nokta integrali değiştirmediği için integral de dışarıda. Bedel: "`x²/x`'in [−1, 1]'deki minimumu −1" doğru olduğu hâlde artık UNKNOWN. Değerlendirme setinin sayıları değişmedi (`check.py --full` 23/23: precision 1.000/1.000, kapsama 1.000, 21 139 saldırıda %0, metamorfik taramanın dört sıfırı korundu; anlamı koruyan saldırılarda UNKNOWN'a düşen 2898 → 2896). Bedeli ölçüldü: değerlendirme ~%12–15 yavaş (kancalı 158–161, kancasız 137–144 ms/öğe, raporlar süre dışında aynı); D3 gereği süre kapı değil. Teste bağlı: `tests/test_written_definedness.py` (13 test); tanımlılık kancası devre dışı bırakılınca 8 vaka düşüyor (mutasyon kontrolü).
+    **Düzeltme (12 Aralık 2026, §111):** verilenli `evaluate`'in cevap sertifikalarında (`algebra`, `target_value`, `wordproblem`) hedefin yazılı koşulları artık `domain_for`'a ve `var_constraints`'e girmez (`Ctx.givens_ctx`; yalnız gelenek işaretleri girer, §80); hedefin her kabul edilebilir çözümde tanımlı olduğu kanıtlanır, kanıtlanamazsa UNKNOWN (`Ctx.target_conditions`). Kısıt okuması hedefin değersiz olduğu çözümü sessizce atıyordu: x² = 1 iken 1/(x − 1) = −1/2 CORRECT alıyordu. Doğrulayıcının kendi bağlamında (adım reddedici dahil) koşullar kısıt olarak kalır. Tanımlılık yine yazıldığı biçimden okunur; değişen yalnız cevap sertifikalarındaki rolü (kısıt değil, gerek koşul).
 
 32. **Lean şablonları: `domain_of`, `simplify_expression`, `count_solutions`.** Üçü de §20'deki ilkeye uyar: ifade IR'dan kurulur, SymPy yalnız taktik üretir. Her biri ölçülmüş bir junk tehlikesine karşı kuruldu; parantez içindeki naif biçimler Lean'de gerçekten ispatlanıyor:
     * `domain_of`: `∀ x, (tanımlılık koşulları) ↔ x ∈ S`. İfade fonksiyonu hiç içermez, bu yüzden junk değer giremez. İçinde kısmi işlem olan bir koşul kapsam dışıdır. İspat, ℝ'yi her kritik noktada (koşulların kökleri, iddianın uç noktaları) bölen bir ipucuyla bulunur; hangi bölgede hangi tarafın doğru olduğunu SymPy söyler ama her bölgeyi Lean yeniden kanıtlar, yanlış bir iddiaya ipucu hiç üretilmez.
@@ -366,6 +367,7 @@ bulut el kitabı `docs/BULUT.md`. Kararların hepsi `bulut-2026-09-24` dalında.
 78. **V16 ve V18 kapandı; Karr maddesi açık (30 Eylül 2026, gece; bulut; parça v-b A, B, C üç ajanda ayrı worktree'lerde, birleşik hâli ben doğruladım).** Dal `claude/loving-bardeen-ninmoo`; B `0c4f73a`, C `1668b54` + `64fb91c`, birleşim testi `e086909`, A `a841e0d` (cherry-pick sonrası hash'ler).
     - *(A) Küme ve ayrıştırıcı.* (1) SymPy'nin küme `+`/`-`'ı artık `_set_op`'tan geçer (küme adı geçen kodda her `+`/`-` çalışma anında türüne bakan bir çağrı; iki küme varsa birleşim/fark uçları eşitleyerek kurulur, değerlendirmesiz okuma bu yoldan geçmez): R = √(11 + 6√2) − √2 iken `Interval.open(-oo, R) + Interval.open(3, oo)` 9 durumda yanlış onaydı, doğru yazımı haksız INCORRECT'ti. (2) `normalize_set` kesin sıralar (`_order`); sıralanamayan başlangıç okunmaz (1e-40 yakın iki uçta 2 yanlış onay). (3) Sayı olmayan sabit `Sum`/`Product` sınırı (`sqrt(1)`, `exp(0)`, `log(E)`; LaTeX'te de) SymPy kurmadan değerlendirilir, ters ya da tam sayı olmayan aralık reddedilir (11 yanlış onay ve bir verified adım). (5) Liste yükünde de gcd/lcm hesaplayan iddia değer sayılmaz (6 yanlış onay). (6) `_UNIFY_LIMIT` (300 sabit uç) bilinçli kaldı: sınır metin kümesinin boyutunu da sınırlıyor (350 aralıklı `Union` 21 s, 321 aralıklı iddia 149 s). Kapsama kaybı: sembolik başlangıçlı çok aralıklı küme ve kapsayıcı öğeli Python kümesi okunmaz. **Açık (4):** verilenin ters yaptığı sembolik aralıkta Karr değeri (Σ_{k=1}^{n} k, verilen n = −2 → 1 CORRECT; `evaluate` + verilen yolu; `series_sum` zaten UNKNOWN); yer `domain._range_conditions`, `hi − lo + 1 ≥ 0` yazıldığı-biçim koşulu bir kopyada 8 sondayı kapattı (takımda ölçülmedi).
     - *(B) Tanımlılık ve adım.* (1) Bağlayıcı gövdesi bağlı değişken için varsayımsız sembolle okunur (`domain._outer_nodes`): x > 0 iken exp(−y) = 6 + 0·∫₋₁⁰ √(−x) dx için {} CORRECT, doğru {−log 6} INCORRECT'ti (Sum, Limit, k > 0 ile Σ_{k=−2}^{−1} de). (2) Türev, teğet, ilkel, belirli integral, sadeleştirme ve değer görevinin ifadesi yazıldığı biçimde hiçbir yerde tanımsız ya da karar verilemezse girişte UNKNOWN (`base._NOWHERE_PARAMS`, `problem_undefined_as_written`); sembolik sınırlı integralde sınırın erişebildiği uygunsuz nokta integrali karar verilemez bırakır (`domain._reachable`): N1'in yan bulgusu diff(L(x), x) = −1 → {−1} ve x > 0 iken diff(∫₀ˣ dt/t) = 1 → {1} kapandı. (3) Karar verilemeyen sayı kümesi üyeliği (π + e) kökte ve değer yolunda ne tutulur ne düşürülür (`membership_undecided`, `solution_membership_undecided`). (4) Öncülün noktasında tanımlı olduğu kanıtlanmayan adım verified değildir, havuza girmez (`claim_undefined_at_the_premises_point`: x = 0 altında x/x = 1, x² = 4 altında √x² = x verified'di); sadeleştirme iddiasının öbür değişkendeki koşulu o değişkenin alanında okunur (`algebra._claim_undefined_where_expr_defined`); hiçbir yerde tanımsız ifadenin sadeleştirmesi (x + √(−y) − √(−y), y > 0 → x) CORRECT'ti, kapandı. Kapsama kaybı: sınırın eriştiği yakınsak uygunsuz nokta (∫₀ˣ sin t/t, ∫₀ˣ log t) UNKNOWN.
+      **Düzeltme (12 Aralık 2026, §111):** verilenli `evaluate`'te koşul hedefin kendisinden geliyorsa (x + gcd(x, 2) − gcd(2, x), (x − π − e)(x − 1/2) = 0) cevap sertifikaları onu artık kısıt değil gerek koşul olarak okur; gerekçe `solution_membership_undecided` değil `target_definedness_undecided`, çözüm yine ne tutulur ne düşürülür (`test_parca7b_tanimlilik.py` beklentisi buna göre güncellendi).
     - *(C) Görev sertifikaları.* (1) Yazıldığı biçimde her yerde tanımsız görev ifadesi (`log(-1) - log(-1) + 2`, `x + acos(2) - acos(2)`, karar verilemeyen tan(π/2)) limit, türev, teğet, ilkel, belirli integral ve ekstremumda UNKNOWN (`limits.written_undefined_everywhere`; türev/teğet/ilkel/integralde B'nin giriş kuralı önce yakalar, C'nin testi iki gerekçeyi de kabul eder). (2) Türev ve teğet iki yanlıdır: nokta `domain_for`'un iç noktası değilse UNKNOWN (`point_not_interior`: `positive_real`/`nonneg_real`'de 0, `x ≥ 0` kısıtının ya da tanım evreninin ucu); §74 (g) kapandı. (3) Değişkeni anan gcd/lcm/n!/C üyelik koşulu bu görevlerde UNKNOWN (`limits.membership_conditions`; n pozitif tam sayı bildirilmişse n! koşul üretmez). (4) x > 0 iken log(−x)'in sağdan limiti `6e0323d`'den beri kapalıydı, teste bağlandı. (5) **V18:** değişkene ait kısıt, verilen ve tanım evreni ekstremum aralığını keser (`Ctx.on_var`; serbest sembol → `condition_not_applied`, çözülemeyen koşul → `condition_unsolved`, boş bölge → UNKNOWN); aralıksız görevde verilenler de keser. Kapsama kaybı: kısıt ucunda türev (x ≥ 0'da x²'nin 0'daki türevi), gerçel değişkende gcd/n!'li görevler, ekstremumda serbest sembollü ya da çözülemeyen verilen; tutarsızlık (ikisi de güvenli): `positive_real` + [−2, 3] UNKNOWN, tanım evreni `x > 0` da yazılmışsa (0, 3]'e kesilir.
     - *Ölçüm.* Sondalar (`denetim/2026-09-30/parca7{a,b,c}/sonda.py`): A 86 durumda 40 → 8 (kalan 8'i Karr), B 81 durumda 48 → 0, C 212 durumda 106 → 0 (93 yanlış onay, 7 haksız red). Yeni testler: A 56 (37'si önceki kodda düşer), B 75 (52), C 140 (101). Mutasyon: A 18/18, B 20/20, C 29/29 öldü (kendi dallarında). Ajanların Lean'siz ilgili dosyaları: A 1508, B 1415, C 1545 passed, 0 failed. **Birleşimde:** B ve C ayrı temizdi, birleşik hâlde C'nin bir testinin 20 durumu düştü: karar her durumda UNKNOWN, yalnız gerekçe farklıydı (B'nin giriş kuralı önce yakalıyor); test iki gerekçeyi kabul edecek biçimde düzeltildi (`e086909`). Yedi parçanın birleşik hâli (`a841e0d`, `git archive` kopyası): 10 parça test dosyası 678 passed; `sonda_n19.py ALL` 85/88 (kalan 3'ü parça iv, F9); `fark.py` 558 çözümde karar, ilk kötü adım, adım durumu ve K4 etiketi farkı **0**. Tam takım (Lean'li) `20d4edf`'te (parça i, ii, iii, vi, v-a) 2576 passed / 5 skipped, 537 s; v-b sonrası koşulmadı. Parçaların mutasyon listeleri birleşik kodda yeniden koşulmadı (B'nin giriş kuralı C'nin türev/teğet dallarını ikinci savunma yapıyor; o dallardaki C mutasyonları birleşik kodda yaşayabilir, **[DOĞRULANMADI]**).
 
@@ -1095,6 +1097,11 @@ Sorular ve IR'lar depo dışında; bu ortamda koşulmadı. Aşağıdaki her kara
    kabul edilebilir noktada gerçel bir sayı ve eklenen ilişkileri sağlıyor; yani her kabul edilebilir nokta gevşetilmiş
    çeşitliliğin bir noktasına gider ve tüm (karmaşık) çeşitlilikte doğru olan her kabul edilebilir noktada doğrudur.
    π için serbest sembolde doğru olan, sembolün her değerinde, gerçek değerinde de doğrudur.
+   **Düzeltme (12 Aralık 2026, §111):** "her kabul edilebilir noktada kesin" iki yeniden yazımda doğru değildi: yazılı
+   olmayan alt indisli binomial(n, k)'nin faktöriyel oranı yalnız 0 ≤ k ≤ n'de C(n, k)'ye eşit, C(n, k)'nin 0 okunduğu
+   gelenek noktalarında (§80) değil; binomial(10, r) = binomial(10, r + 2) (r doğal sayı) r = 4 CORRECT, 11 ve 12
+   INCORRECT alıyordu, geleneksel okumada r ≥ 11 de çözüm. Yazılı k'li polinom negatif üstte de gelenek değerinden
+   ayrılır. sin/cos atomunun argümanı hiç yürünmüyordu, yani argümanın tanımlılığı (sin √(cos x)) düşüyordu. Bkz. §111.
 3. *Varlık (tanık).* Kesin bir nokta: SymPy'nin verilenlere (çözemezse §2'nin bilinmeyenleri koruyan yeniden yazımına)
    verdiği çözüm; parametreli çözümde serbest semboller küçük değerlerle doldurulur, yalnız trigonometrik fonksiyon
    içinde geçen değişken π'nin katlarıyla kaydırılır. Nokta ÖZGÜN verilenlerde, eşitsizliklerde, değişken bölgelerinde
@@ -1120,6 +1127,12 @@ Sorular ve IR'lar depo dışında; bu ortamda koşulmadı. Aşağıdaki her kara
    gelenek noktası (C(−2, 2) = 3 ya da değersiz) dışlama gerekçesi olamaz. Hedefte yalnız hedefin yazdığı tanımlılık
    koşullu atom (çift kök, log, ...), verilenlerde olmayan `binomial`, verilenlerin en küçük kaymasının altındaki
    `factorial`: karar yok.
+   **Düzeltme (12 Aralık 2026, §111):** "hedefin değersiz olduğu bir kabul edilebilir nokta varsa tek değer yok"
+   güvencesi uygulanmıyordu: Q'nun sıfırdan farklılığı tan = sin/cos sonrası sadeleşen paydayı görmüyordu, hedefin |u|
+   ilişkisi tanımsız noktaları çeşitlilikten siliyordu, işaretler ve `nz` doygunluğu hedefin kendi tanımlılığıyla
+   daraltılmış `domain_for`'dan okunuyordu (döngüsel). Yedi öğede anahtar CORRECT alıyordu. Kök ideal üyeliği
+   `convention_region`'ı hiç okumuyordu; "bölge olarak `domain_for ∪ convention_region`" yalnız eleme dışlaması için
+   doğruydu. Bkz. §111.
 5. *Karar.* Değer sertifikalanınca iddia onunla `answers_equivalent` ile karşılaştırılır: kanıtla eşitse CORRECT,
    kanıtla farklıysa INCORRECT (değer tek ve örnek var, yani iddia yanlış), gerisi UNKNOWN. Cebir işi sandbox işçisinde
    `ctx.timeout` (8 s) sınırıyla koşar; zaman aşımı karar vermez. Float, I, sonsuzluk, olası negatif tabanın tek kökü
@@ -1241,3 +1254,123 @@ Sorular ve IR'lar depo dışında; bu ortamda koşulmadı. Aşağıdaki her kara
    istekleri artık karşılamaz); ayrı karar ister. (ii) Kesilen tur için ayrı neden (`extraction_truncated`) ve ölçüm dışı
    sayılması paydaları değiştirir; tasarım, denenmedi. (iii) Kesilen turdan sonra aynı isteği yeniden göndermek yerine
    döngüyü durdurmak 0,41 $ kazandırır ama model deterministik olmadığından tekrar bazen başarabilir; denenmedi.
+
+## §111 — §109 sertifikasının bağımsız incelemesindeki üç koşul: gelenek bölgesi, hedefin her çözümde tanımlılığı, tanık aramasının süresi (12 Aralık 2026; dal `cond109`, taban `7a94bd5`; uygulama Opus 5.5).
+
+Kaynak: §109'un (`certify/target_value.py`, `algebra._by_target_value`) bağımsız sağlamlık incelemesi onayı üç koşula
+bağladı (F1–F3). Proje kuralı: olası yanlış cevaba CORRECT, olası doğru cevaba INCORRECT yok; karar verilemiyorsa
+UNKNOWN. Aşağıdaki her öğe sentetik IR'dır ve `harness.run_p1.verify_options` ile şık şık (yalnız harf) ölçüldü; gerçek
+sınav öğeleri depo dışında, bu ortamda koşulmadı.
+
+1. *F1 — gelenek bölgesinde geçersiz yeniden yazım (gösterilmiş yanlış karar).* r doğal sayı,
+   binomial(10, r) = binomial(10, r + 2), şıklar 4 / 11 / 12 / 3 / 5: tabanda A CORRECT, dördü INCORRECT
+   (`target_value_radical_membership`). §80'in gelenek okumasında (k > n iken C(n, k) = 0) r = 11, 12, ... de çözüm;
+   `ctx.convention_region(r)` boş değil. Neden: `_Relaxer.rewrite` yazılı olmayan alt indisi faktöriyel oranına
+   çeviriyor, bu yalnız 0 ≤ k ≤ n'de geçerli; üyelik yolu gelenek bölgesini hiç okumuyor (yalnız eleme dışlaması
+   `domain_for ∪ convention_region` okuyordu). *Karar:* verilenlerde ya da hedefte serbest sembollü bir
+   binomial/faktöriyel ailesi terimi (`binomial`, `factorial`, `factorial2`, `subfactorial`, `ff`, `rf`) varsa ve
+   sembollerinden birinin gelenek bölgesi boş değilse tanık aranmadan çekilir: gerekçe
+   `binomial_convention_region: <terim> (<sembol>)`, bayrak `binomial_convention_region` (anlam bayrağı,
+   `fuse.rules._MEANING_FLAGS`; Lean/L7 gibi deterministik olmayan bir katmanın CORRECT'i bu bayrağı aşamaz)
+   (`target_value._convention_rewrite`). *Bilinçli dar istisna:* yazılı k ≥ 0'lı binomial(t, k), t = s + c (c tam sayı)
+   ve s'nin bölgesi de gelenek bölgesi de t ≥ 0 olan tam sayılardan oluşuyorsa çekilmez (`_exact_on_conventions`):
+   t(t − 1)···(t − k + 1)/k! t ≥ k'da C(t, k), 0 ≤ t < k'da 0 (geleneğin değeri), "tanımsız" okuması yalnız o noktaları
+   çıkarır; yani her okumada kesin. Bu istisna olmadan §109'un C(n, 2) = 10 (n pozitif tam sayı) yeteneği düşüyordu
+   (gelenek noktası n = 1 hiçbir okumada çözüm değil). İnceleme "her durumda çek" diyordu; istisna bu kanıtla ve
+   aşağıdaki testlerle sınırlı. *Aynı sınıf için öteki yeniden yazımlar tarandı:* tek dereceli kök (taban negatif
+   olabiliyorsa zaten çekiliyor), 0⁰ (ayrıştırma x⁰'ı 1'e katlıyor; iki okuma 1 ve "tanımsız", ikisinde de kesin),
+   Mod ve Sum/Product (ilişkisiz opak atom, gelenekten bağımsız sağlam), tan/sec/kök/log (tanımsızlık, gelenek değil;
+   madde 2), `HeldIntegral` (ters sınır standart işaret kuralı). Başka gelenek duyarlı yeniden yazım yok.
+   Testler: iki öğe, beş şıkta UNKNOWN (`binomial_convention_lower_index`; r tam sayı ve şık −3 ile
+   `binomial_convention_integer`: geleneksel okumada r = −3, −4, ... de çözüm).
+2. *F2 — "hedef bir kabul edilebilir çözümde değersizse karar yok" güvencesi uygulanmıyordu; karar: KATI uygula.*
+   Tabanda anahtarı CORRECT alan yedi öğe: sin x(2 sin x − 1) = 0 ile tan x·cot x; cos²x = cos x ile
+   tan²x·cos²x + cos²x; sin 2x = 0 ile tan x·cos x − sin x + 5; sin x = 1/2 ile sin²√(cos x) + cos²√(cos x) + sin x;
+   2 sin²x − 3 sin x + 1 = 0, 0 < x < π ile |tan x|; aynı verilen, 0 ≤ x ≤ π/2 ile tan x + cot x; x² − 4xy = 0, y ≠ 0
+   ile x/y + y/x. Mekanizmalar: (a) tan/cot sin/cos'a çevrilince çarpım sadeleşiyor, Q paydayı kaybediyor; (b) `walk`
+   sin/cos argümanını yürümüyor; (c) hedefin kendi |u| ilişkisi (a²·cos² = sin²) tanımsız noktaları çeşitlilikten
+   siliyor; (d) `_proved_nonzero` ve `nz` doygunluğu işaretleri, `written_conditions`'ın HEDEFİN tanımlılığıyla
+   daralttığı `domain_for`'dan okuyor: döngüsel. *İncelemenin bulmadığı genel bulgu:* son ikisi `target_value`'dan
+   değil, doğrulayıcının geri kalanından geliyordu. 0 < x < π öğesinde çözüm kümesi sınırlı bölgede listelenebiliyor ve
+   `algebra`'nın ana yolu, x/y + y/x öğesinde z3 (`wordproblem`) karar veriyordu; ikisi de hedefin yazılı koşullarını
+   kısıt olarak okuyor (`domain_for`, `var_constraints`; z3'te açıkça "the target must be defined at the solution").
+   Yani doğrulayıcının o güne kadarki tutarlı okuması "hedef tanımlı olduğu çözümlerle sınırlanır" idi (x² = 1 iken
+   1/(x − 1) = −1/2 CORRECT). Katı karar ancak bütün `evaluate` yollarında uygulanırsa tutarlı; öyle yapıldı:
+   - `Ctx.givens_ctx()` (verilenli `evaluate`'in CEVAP sertifikaları için bağlam; `target_is_a_requirement`):
+     `written_conditions` orada hedefin koşullarını almaz (yalnız gelenek işaretleri kalır, §80 makinesi o noktaları "ne
+     tutulur ne atılır" diye işaretlemeye devam etsin diye; hedefin problem fonksiyonu çağrıları da aynı), yani
+     `domain_for` ve `var_constraints` verilenlerin, bildirimlerin ve verilenlerin kendi tanımlılığının kümesidir.
+     `Ctx.target_conditions` hedefin YAZILDIĞI BİÇİMDEKİ (ilke 12) bütün koşullarını verir: sin/cos argümanının
+     içindekiler, kapalı koşullar, gelenek işaretleri, problem fonksiyonu gövdeleri; verilenin sabitlediği parametre önce
+     yerine konur (`written_conditions` ile aynı, TAN-09). Doğrulayıcının kendi bağlamı eski okumayı korur: adım
+     reddedici bir adımı yalnız problemin yazdığı her şeyin değeri olan noktada çürütür (x + y = 10 iken `sqrt(x − y)`
+     hedefinde "x ≥ 5" adımı çürütülmez; örtük tanım kümesi okumasında doğru bir adımı çürütmek olası doğruya INCORRECT
+     olurdu).
+   - `target_value`: önce ana süreçte ucuz kanıtlar (verilenin kendisinin yazdığı koşul; doğal sayı üyeliği aynı
+     faktöriyel ailesinin verilende yazılan en küçük kaymasından; tek sembollü koşulda sembolün kabul edilebilir
+     bölgesi çözüm kümesinin içinde), kalan her koşul işçide `_definedness_proved` ile: değişkenlerin işaretinden kesin
+     işaret, `!=` için Rabinowitsch boşluğu (olumsuzlaması ideale eklenince D ≠ 0'da nokta yok), yoksa koşul ifadesinin
+     eleme polinomunun her gerçel kökü koşulu sağlıyor. Bu kanıtlar yalnız verilenlerin gevşetmesini okur: hedefin
+     (ya da koşullarının) ilk yazdığı kök ve |u| atomlarının ilişkileri ve işaretleri (`_Relaxer.unsafe_rels`,
+     `unsafe_atoms`, `sign_of_defined`) yalnız hedef tanımlıyken geçerli, kullanılmaz; sin/cos, üstel ve sabit
+     ilişkileri her noktada geçerli, kullanılır. Gelenek işaretli koşul: ilgili sembolün gelenek bölgesi boş değilse
+     `target_convention_point`. Kanıtlanmayan koşul: `target_undefined_somewhere: <koşul>`, bayrak
+     `target_undefined_somewhere` (anlam bayrağı).
+   - `algebra` ana yolu (skaler ve §108 demeti): her kabul edilebilir çözümde her koşul kesin denetlenir
+     (`_target_undefined_at`); yanlışsa `target_undefined_somewhere`, kararsızsa `target_definedness_undecided`, ikisi
+     de aynı bayrakla UNKNOWN.
+   - `wordproblem` (z3): koşullar artık kısıt olarak eklenmez; her biri için verilenler ∧ ¬koşul unsat olmalı (sat ise
+     `target_undefined_somewhere`, bilinmiyorsa `target_definedness_undecided`); kanıtlananlar sonra z3'e verilir (z3'ün
+     bölmesi toplam).
+   İlke 12 değişmedi: tanımlılık yine yazıldığı biçimden okunur; değişen yalnız rolü (kısıt değil, gerek koşul), yalnız
+   verilenli `evaluate`'in cevap sertifikalarında (`algebra`, `target_value`, `wordproblem`). Verilensiz `evaluate`'te
+   hedefin bölgesi karşılaştırma bölgesi, adım katmanında kısıt olarak kalır.
+   Testler: yedi öğe ve ek olarak aynı (c) mekanizması sertifikanın kendi yolunda (cos²x = cos x ile |tan x|; tabanda
+   A CORRECT), çözülen yolda bir kutup (x² = 1 ile 1/(x − 1)) ve problem fonksiyonuyla aynısı (f(x) = 1/(x − 1)):
+   hepsi beş şıkta UNKNOWN. Pozitif kontroller hedef her yerde tanımlıyken karar vermeye devam ediyor (anahtar CORRECT,
+   dördü INCORRECT): tan x = 2 ile tan x + cot x = 5/2; sin x = 1/3 ile 1/(1 + cos²x) = 9/17; 0 < x < π/2 ile |tan x|;
+   x ≠ 0 ve y ≠ 0 ile x/y + y/x = 17/4; x < 1 ile 1/(x − 1) ve f(x). Mutasyon: `gens_def` hedefin ilişkileriyle
+   kurulunca (c) öğesi yeniden CORRECT oluyor.
+3. *F3 — erişilebilirlik.* sec²x = 7/5, hedef tan 2x, 0 < x < π/2 verilen olarak: incelemede tek şık 525 s (yüklü
+   makine), burada tabanda beş şık 900 s'de bitmedi (iki yazımda da: ayrı eşitsizlikler ve zincir); `_certify_target`
+   40 adaya kadar deniyor, her aday ana süreçte ardışık 8 s'lik sandbox çağrıları (`relation_holds_at` →
+   `certified_sign`). *Karar:* tanık aramasına toplam süre sınırı `_WITNESS_DEADLINE_TIMEOUTS` = 3 × `ctx.timeout`
+   (aday üretimi dahil; bir adayın kendi denetimi kadar aşabilir) ve karar verilemeyen (zaman aşımı, kesinleşmeyen işaret;
+   kanıtla yanlış olan değil) art arda `_MAX_UNDECIDED_STREAK` = 4 adayda dur; gerekçeler `witness_deadline: ...`,
+   `witness_undecided_streak: ...`. `_check_witness` ve `_admissible_point` üç değerli oldu (doğru / kanıtla yanlış /
+   karar yok). Ölçüm (4 vCPU, testler yanda koşarken): şık başı ~28 s, beş şık 136 s ve 153 s; hepsi UNKNOWN. Aynı soru
+   0 < x < π/2 değişken kısıtı olarak yazılınca hem tabanda hem şimdi 11 s'de anahtar CORRECT (ana yol). *Öğe başına bir
+   kez hesaplama yapılmadı:* `verify_options` her şıkta yeni bir `Ctx` kuruyor; süreç genelinde bir önbellek hem
+   IR'ın tam eşitliğini anahtar yapmayı hem test yamalarının (zaman aşımı testi `sb_run`'ı yamalıyor) atlanmamasını
+   gerektirir; basit ve güvenli değil, bırakıldı.
+4. *İncelemenin eksik bulduğu saldırı testleri.* Negatif dal işaret dışlaması (x > 0, y < 0, πx² = 4πy²: x/y = −2;
+   anahtar CORRECT, 2 dahil dördü INCORRECT); üyelik yolunda tam sayılık dışlaması ((n + 1)!/(n − 1)! = 3: n² + n − 3 = 0'ın
+   doğal kökü yok ama karmaşık çeşitlilikte n² + n = 3; beş şık UNKNOWN); yabancı log farkı tanığı
+   (log₃(x − 1) − log₃(x − 7) = −1: birleşik denklemin x = −2'si hiçbir logaritmayı tanımlı yapmıyor; beş şık UNKNOWN).
+   Üçü tabanda da geçiyor (gerileme bekçisi).
+5. *Ölçüm (API'siz).* Evalset answer-only (`run_p1 --extraction hand`, 43 öğe, 215 şık): tabanda (`git archive 7a94bd5`)
+   ve sonda C 43 / I 172 / U 0; şık düzeyinde hüküm, bayrak, karar veren katman ya da çekilen katmanın gerekçesi
+   farkı **0 / 215**. Evalset 280 (`run_eval --no-adversarial`; 33 kayıt verilenli `evaluate`): iki tarafta özet aynı
+   (cevap düzeyi C 150 / I 84 / U 4, çözüm düzeyi FP 1 = `tyt-prob-018`); kayıt düzeyinde hüküm, güven, ilk kötü adım,
+   argüman, boşluk, çözüm hükmü, bayrak ve katman (hüküm, gerekçe, bayrak) farkı **0 / 280**. Yani katı okuma bu
+   setlerde hiçbir kararı değiştirmedi; bedeli gerçek sınav örneğinde ölçülmedi (madde 7).
+6. *Testler (bulut, 4 vCPU, Lean'siz).* `tests/test_review_109.py` 32 → 56 test (yeni: F1 2, F2 10, pozitif kontrol 6,
+   saldırı 3, F3 3), 56 passed. Yeni testlerden 14'ü tabanda düşüyor (iki F1, on F2 öğesi, iki F3 birim testi;
+   süre testi tabanda 90 s sınırını aşıyor, ayrıca koşulmadı); pozitif kontroller ve üç saldırı testi tabanda da geçiyor.
+   İlk sürüm katı okumayı `written_conditions`'ta bütün bağlamlara uyguluyordu; hedefli ve tam koşularda altı test
+   düştü ve her biri bir şey öğretti: `test_parca9_ters_aralik.py` (4) ve `test_d4_d4a_gelenek.py` (1) hedefin gelenek
+   işaretleri de çıkınca §80'in ters aralık bölgesinin boşaldığını gösterdi (işaretler geri kondu);
+   `test_d4_d4h_ayristirici.py::test_simplify_of_a_parametric_integral_pinned_by_a_given` `target_conditions`'ın verilenin
+   sabitlediği a = −1'i yerine koymadığını gösterdi (önce yerine konur); `test_step_refuter_k4.py::test_a_domain_condition_of_two_variables_still_narrows_the_search`
+   genel değişikliğin adım reddediciyi örtük okumada doğru bir adımı (x + y = 10, `sqrt(x − y)`, "x ≥ 5") çürütür hâle
+   getirdiğini gösterdi: katı okuma yalnız cevap sertifikalarının bağlamına (`givens_ctx`) taşındı. Bu altı testin
+   beklentisi değiştirilmedi. Son kod (`cond109` çalışma ağacı) ile hedefli takım (istenen on iki dosya ve `certify.algebra`, `target_value`, `_verify_evaluate`, `wordproblem` anan dosyalar; 29 dosya, `-n 4`): **2726 passed / 0 failed** (162 s). Tam takımın geri kalanı (84 dosya) üç parçada: 1517 passed / 11 skipped (692 s), 1881 passed / 83 skipped (294 s), 1303 passed / 7 skipped / 1 failed (302 s). Düşen `test_parca7b_tanimlilik.py::test_an_undecided_solution_is_not_dropped`: hüküm beklentisi (CORRECT değil) tutuyor, yalnız gerekçe adı eski okumayı varsayıyordu (`solution_membership_undecided`; hedefin gcd koşulu artık gerek koşul, π + e'de karar yok: `target_definedness_undecided`); beklenti güncellendi, dosya yeniden 75 passed. Toplam 113 dosya: **7428 passed / 101 skipped / 0 failed** (atlamalar §109'daki 101'le aynı).
+7. *Açık kalan.* (a) Katı okumanın gerçek sınav öğelerindeki bedeli ölçülmedi: hedefin bir çözümde değersiz olduğu ve
+   soru metninin bunu örtük bıraktığı öğeler artık UNKNOWN; kayıtlı IR'larla `MATHVERIFY_LLM_CACHE=replay` yeniden
+   doğrulaması sahibinin makinesinde yapılmalı. (b) z3'ün okuyamadığı hedef koşulu (trig, Contains) `wordproblem`'i
+   `z3_unsupported` ile çekiyor (önceki gibi kısıt olarak da okuyamıyordu). (c) Koşul kanıtı için ek Gröbner/eleme hesabı
+   işçinin aynı 8 s sınırı içinde; büyük sistemde zaman aşımı UNKNOWN demek. (d) F1 istisnası incelemenin "her durumda
+   çek" ifadesinden bilinçli sapma (madde 1'deki kanıtla); reddedilirse `_exact_on_conventions` kaldırılır ve §109'un
+   C(n, 2) = 10 öğesi UNKNOWN olur. (e) Şık başına yeniden hesaplama (madde 3) ve §109 madde 9'un öteki maddeleri
+   değişmedi. (f) Cevap ve adım katmanı artık hedefin tanımlılığını farklı rollerde okuyor (gerek koşul / kısıt); bu
+   bilinçli: ikisi de kendi yönünde ihtiyatlı (CORRECT için katı, çürütme için örtük tanım kümesi).
