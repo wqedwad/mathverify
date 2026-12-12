@@ -49,6 +49,13 @@ ayrılan parçayı adlandırır. Örneklemin 34 sorusu artık geliştirme kümes
 özel açı değerleri devirli cisimde kesin sıfır testiyle karar alıyor; `x°` okunuyor; karışık frekanslı trig denklemleri (birim çember sınıfı) aralıkta
 tam çözülüyor. Sentetik 34 öğe: anahtar CORRECT 13/31 → 31/31, yanlış şık CORRECT 0/139; evalset 0/215, `run_eval` 0/280 fark. Gerçek 4 öğe
 `replay` ile sahibinin makinesinde doğrulanmalı; açıklar DECISIONS §112c madde 6–7.
+§113 (dal `kind113`, birleşmedi): tek değer sormayan sorular (değerlerin çarpımı/toplamı/sayısı/en büyüğü; "hangisi olamaz / olabilir /
+kesinlikle doğrudur"). Katman a (`065839b`, istem aynı): biçim IR'ın `question_en`'inden okunur, `certify/value_set.py` kanıtlar (toplulaştırmada
+tam değer kümesi, şıkta tanık/unsat; tek cevap deseni yalnız engeller, eleme asla CORRECT değil); okunamayan iz (olumsuzluk, başka görev türü)
+beş şıkkı UNKNOWN yapar. Katman b (`1d87c71`): istemde `aggregate` / `option_property` parametreleri; **istem değiştiği için kayıtlı çıkarımlar
+bu committe oynatılamaz**. Sentetik 34 öğe: anahtar CORRECT 3/25 → 25/25, yanlış/anahtarsız şıkta CORRECT 2/145 → 0/145 (tabandaki iki yanlış
+onay toplulaştırması kaybolmuş IR'dan); evalset 0/215, `run_eval` 0/280 fark. Gerçek 3 öğe `065839b`'de `replay` (0 $) ile ölçülmeli; tahminler
+DECISIONS §113 madde 8.
 
 **10 Aralık dalı (`claude/mathverify-v20a-ve-f3f4`, DECISIONS §95).** V20 (a)'nın beş yanlış onayı ve kilometre taşı panelinin aynı sınıflarda bulduğu
 yenileri kapandı (süreksiz fonksiyonda ekstremum, kuşku sözcükleri, radyan/derece, tanım kümesi öneki, arg); süreklilik listeleri tek modülde

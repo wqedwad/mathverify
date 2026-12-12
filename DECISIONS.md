@@ -1575,3 +1575,167 @@ ortamda koşulmadı. Aşağıdaki her sayı, doğrulayıcının o dört soru iç
    ortak sıfırı yalnız π, küme [0, 7] ∖ {π}); beklenti bu kümelere çevrildi, süre sınırı (30 s) korundu. İki dosya
    (`test_d4_d4b_periyodik.py`, `test_review_112.py`) yeniden: 406 passed. Koşu sürerken `exactsets.py`'nin yalnız modül
    belgesi (sınıf listesine (xiii) satırı) değişti; davranış aynı.
+
+## §113 — Tek değer sormayan sorular: toplulaştırma, şık özelliği, temsil edilemeyen biçim (12 Aralık 2026; dal `kind113`, taban `6ed8e16`; uygulama Opus 5.5).
+
+Kaynak: P1 gerçek sınav ölçümünde (cevap-yalnız, `harness/run_p1.py`) takılan 16 sorunun bağımsız çözüm kontrolü üç sorunun
+"cevap tek bir sayısal değer değil" sınıfında olduğunu gösterdi. Gerçek soru metinleri ve IR'ları depoda yok; bu ortamda
+koşulmadı. Doğrulayıcının söyledikleri: (S4a) koşulu sağlayan bütün parametre değerlerinin çarpımı; IR sorunu bildirildi
+(`ir_inconsistent` / `ir_incomplete` / `target_not_unique`). (S4b) "aşağıdakilerden hangisi … olamaz". (S4c) şık süzme
+("hangisi olabilir / doğrudur / kesinlikle doğrudur"); IR kısmen eksik (`ir_incomplete`), dört yanlış şık INCORRECT, anahtar
+UNKNOWN. Aşağıdaki her sayı, bu biçimlerde yazılmış sentetik IR'larla `verify_options` üzerinden (şık şık, yalnız harf)
+ölçüldü. "Gerçek öğeler düzeldi" denmez (madde 8).
+
+1. *Harita: bugünkü şema ve istemle bu biçimler nasıl yazılır, doğrulayıcı ne der (taban `6ed8e16`, sentetik ölçüm).*
+   Şemada toplulaştırma ya da olumsuzluk alanı yok: `task.params` serbest anahtar/değer, istem `evaluate` için yalnız `expr`
+   ve `givens` anlatıyor, `assumptions` IR'a hiç girmiyor (`ir_from_llm` atar). Biçimin IR'da kalan tek izi çıkarıcının her
+   soru için yazdığı İngilizce yeniden anlatım `question_en` ("Which of the following cannot be a + b?"); doğrulayıcı onu
+   hiç okumuyordu.
+
+   | Biçim | Bugünkü olası IR | Tabanda doğrulayıcı | Neden takılıyor |
+   |---|---|---|---|
+   | S4a çarpım/toplam/sayı/en büyük | `evaluate`, `expr` = parametrenin kendisi (m), verilenler koşul; ya da hedef açıkça yazılmış (m1·m2) | `expr = m`: `target_not_unique` (algebra) + seçeneklerin hiçbiri değer değil → `ir_inconsistent_no_option_sat` (z3); beş şık UNKNOWN. Değer kümesi tekse (m > 0 sahte kökü eler) tesadüfen doğru | Doğrulayıcı "hedefin tek değeri" sorusunu çözüyor; soru değerler kümesinin toplulaştırması. Toplulaştırma IR'da kaybolunca tek değerli görünen bir hedef yanlış CORRECT verebilir: ölçüldü (madde 5) |
+   | S4b olamaz | `evaluate`, `expr` = nicelik, olumsuzluk yalnız `question_en`'de | Dört ulaşılabilir şık z3'te `sat` → `ir_incomplete_multiple_options_sat`, beş şık UNKNOWN; verilensiz biçimde (aralık kısıtı) anahtar dahil beşi INCORRECT | Anahtar tam da hedefin almadığı değer; tek değer sorusunda kanıtla yanlış görünür. Olumsuzluk temsil edilemiyor |
+   | S4c olabilir / doğrudur | `evaluate`, değer şıkları; önerme şıkları için biçim yok | Değer şıklarında: dört şık INCORRECT, anahtar `target_not_unique` (`ir_incomplete`) ile UNKNOWN (gerçek öğeyle aynı desen). Önerme şıkları (`a > 3`) okunmuyor: beşi UNKNOWN | Anahtar ulaşılabilir ama tek değil; "olabilir" varlık ister, tek değer değil |
+
+2. *Katman (a), istem değişmeden (`065839b`).* `src/mathverify/question_form.py` biçimi `question_en`'in soran cümlesinden
+   (soru işareti, which/what/how many/find) sabit ifadelerle okur: toplulaştırma (`product|sum|total of … values|roots|
+   solutions`, `how many … values`, `largest/smallest possible value`) ve nesnesi ("values of a + b", "values that m can
+   take", "values m can take"); şık özelliği ("which of the following" başı: cannot / is not a possible / can … not →
+   `unattainable`; must / necessarily / always → `must_hold`; could / can / may → `may_hold`; "is true" → `must_hold`).
+   Koruma: "is false / is not true / need not / not necessarily" ve okumanın açıklamadığı her olumsuzluk (soran başta, ilk
+   koşul cümlesine kadar: "for which … no real roots" verilenlerdir, sayılmaz) `unrepresented` olur; bir başka görev türünde
+   biçim (`trig_solve` çözümlerin toplamı, §112 madde 6 (b)) de öyle, sayma türlerinde "how many" ve `extremum`'da
+   "largest" türün kendisidir, dokunulmaz. `unrepresented` bütün şıkları UNKNOWN yapar (`intake.question_form`,
+   `question_form_unread`: anlam bayrağı ve pozitif engeli).
+   Biçim okunursa `evaluate`'in tek değer sertifikaları (`wordproblem`, `algebra`) koşmaz (başka soruyu cevaplarlar: olamaz'ın
+   anahtarını değer olarak çürütürler), yerine `certify/value_set.py`. V = hedefin kabul edilebilir çözümlerdeki değerleri
+   (bildirimler, kısıtlar, söylem alanı, verilenlerin tanımlılığı ve hedefin her çözümde tanımlılığı; `wordproblem` ve
+   `algebra`'nın okuduğu gibi).
+   - *Toplulaştırma.* CORRECT yalnız V'nin tamlığı kanıtlanınca: cebir yolunun tam çözüm listesi (`_admissible_solutions`,
+     `_complete_solutions`, `exactsets`), unsat ile kapanan kesin z3 sayımı (yalnız tam sayı ve rasyonel model değerleri;
+     cebirsel değer okunmaz) ya da hedef değer sertifikası (V = {v}, §109). Her eleman kesin ve ötekilerden kanıtla farklı
+     olmalı; en büyük/en küçükte sıra kesin işaretle. Nesne adlandırılmışsa hedefle aynı olmalı (değilse UNKNOWN: "değerlerin
+     toplamı" sorulup m1·m2 yazılmış); adlandırılmamışsa hedef tek bir değişken olmalı. "values" farklı değerler demek;
+     "roots" bir denklemin çözümleri ve hedef değişkenin tek değişkenli bir polinom veriliyle katlı kökü varsa (Vieta onu iki
+     kez sayar) UNKNOWN (`repeated_root_multiplicity`). Boş V UNKNOWN (`ir_inconsistent`).
+   - *Şık özelliği.* Değer şıkkı c için önerme "hedef = c"; önerme şıkkı ilişki olarak okunur (bildirilmemiş sembol
+     okunmaz; tanımlılık koşulları önermeye eklenir). may: z3 sat (tanık) ya da tam V'de üyelik; olamaz: z3 unsat ve
+     verilenlerin örneği var, ya da tam V'de değil; must: z3'te verilenler ∧ ¬P unsat ve örnek var, ya da V = {c} / çözüm
+     listesinin her noktasında kesin doğru. Karar: seçilen şık özelliği KANITLA taşıyor ve öteki dördü kanıtla taşımıyorsa
+     CORRECT; seçilen şık kanıtla taşımıyorsa INCORRECT; iki şık taşıyorsa (`ir_incomplete`) ya da hepsi karar almış ve hiçbiri
+     taşımıyorsa (`ir_inconsistent`) beş şık UNKNOWN. Tek cevap deseni yalnız CORRECT'i engelleyen bir koşul, kanıt değil.
+     **Eleme tek başına asla CORRECT değil:** öteki dördü çürümüş ama kendisi kanıtlanmamış şık UNKNOWN kalır; bu durum
+     yalnız kanıt kaydına `elimination: every_other_option_refuted` olarak yazılır, bayrak ya da karar değildir (metrikler
+     `verdict` okur; test `test_elimination_alone_is_never_correct`).
+   - IR'ın `sanity` ilişkileri biçim altında çürütmez (tek değer için yazılmışlardı; çarpım negatif olabilir): geri çekilir.
+     Önerme şıkkı harfle seçildiyse iddianın değer denetimleri (`_claim_not_a_value`, `mc.consistency`) atlanır; şıkkın
+     metnini sertifika harfinden okur.
+3. *Katman (b), istem ve şema (`1d87c71`).* Şema değişmedi (parametreler zaten anahtar/değer üçlüsü). Çıkarım istemi iki
+   isteğe bağlı `evaluate` parametresini anlatıyor: `aggregate` (product | sum | count | max | min; ifadenin FARKLI
+   değerleri üzerinde; `expr` niceliğin kendisi) ve `option_property` (unattainable | attainable | must_hold | may_hold;
+   önerme şıkları ilişki olarak). `read_form` parametreyi okur ve `question_en` okumasıyla karşılaştırır (değer şıklarında
+   attainable ≡ may_hold): farklıysa, ikisi birlikte yazılmışsa ya da değer bilinmiyorsa `unrepresented`. Parametresiz eski
+   IR'lar katman (a) ile aynı. **Bu katmanın gerçek ölçümü ücretli:** istem önbellek anahtarına girer, kayıtlı çıkarımlar
+   `1d87c71` ve sonrasında `replay` ile oynatılamaz (`cache_miss`). Katman (a)'nın gerçek öğelerdeki ölçümü `065839b`'de
+   `MATHVERIFY_LLM_CACHE=replay` ile 0 $'a yapılır.
+4. *Reddedilenler.* (a) Türkçe soru metnini doğrulayıcıya vermek: boru hattı yalnız IR alır; IR'ın kendi yeniden anlatımı
+   yeterli ve yargıçlar onu soruyla karşılaştırıyor. (b) Eleme ile CORRECT ("tek doğru şık vardır" sınav varsayımı kanıt
+   değil). (c) Toplam/çarpımı Vieta ile hesaplamak (katlı kök ve reel olmayan kök geleneği; tam V istenir). (d) z3'ün cebirsel
+   model değerlerini ondalıkla okumak (`enumerate_target` bunu yapıyor; toplulaştırmada kanıt değil). (e) Olumsuzluğu
+   görmezden gelip tek değer yoluna düşmek: olumsuzluğu kaybolmuş okuma yanlış şıkkı CORRECT yapabilir.
+5. *Ölçüm (API'siz).* Sentetik sınav `tests/test_review_113.py`, 34 öğe × 5 şık (S4a 13, S4b 11, S4c 10; 9 tuzak), her biri
+   taklit ettiği gerçek biçimi (`mimics`) ve bağımsız kaba kuvvet kahinini (tam sayı aralığı taraması, yoğun ızgara, mpmath
+   polinom kökleri; doğrulayıcıdan hiçbir şey) taşıyor; kahin her öğede yazılı anahtarı buluyor. Bugünkü istemin olası IR
+   biçimiyle (a; biçim yalnız `question_en`'de) önce (`6ed8e16`) → sonra:
+
+   | Öğe | Biçim | Anahtar | Önce | Sonra |
+   |---|---|---|---|---|
+   | a_product_root2 | S4a | A | UUUUU | CIIII |
+   | a_sum_root1 | S4a | B | UUUUU | ICIII |
+   | a_count_pairs24 | S4a | C | UUUUU | IICII |
+   | a_max_xy | S4a | D | UUUUU | IIICI |
+   | a_min_sum_circle | S4a | C | UUUUU | IICII |
+   | a_sum_integer_ineq | S4a | B | UUUUU | ICIII |
+   | a_product_positive_filter (sahte kök m = −2) | S4a | B | ICIII | ICIII |
+   | a_product_vieta_system | S4a | B | UUUUU | ICIII |
+   | a_max_real_closed | S4a | A | CIIII | CIIII |
+   | a_trap_infinite_value_set | S4a | – | UUUUU | UUUUU |
+   | a_trap_double_root_sum (Vieta 6 / farklı kök 3) | S4a | – | I**C**III | UUUUU |
+   | a_trap_sum_asked_product_written | S4a | – | I**C**III | UUUUU |
+   | a_trap_aggregate_lost | S4a | – | UUUUU | UUUUU |
+   | b_ab36 | S4b | D | UUUUU | IIICI |
+   | b_digits9 | S4b | D | UUUUU | IIICI |
+   | b_parabola | S4b | D | UUUUU | IIICI |
+   | b_mod5 | S4b | D | UUUUU | IIICI |
+   | b_squares (verilensiz) | S4b | C | IIIII | IICII |
+   | b_x_plus_inverse | S4b | D | UUUUU | IIICI |
+   | b_xyz7 | S4b | E | UUUUU | IIIIC |
+   | b_linear_range (açık uç 5) | S4b | D | IIIII | IIICI |
+   | b_trap_two_cannot (14 ve 16) | S4b | – | UUUUU | UUUUU |
+   | b_trap_negation_lost | S4b | – | UUUUU | UUUUU |
+   | b_trap_negation_unread | S4b | – | UUUUU | UUUUU |
+   | c_mod34_could | S4c | B | IUIII | ICIII |
+   | c_abs_could | S4c | C | IIUII | IICII |
+   | c_parabola_window (açık uç 3) | S4c | D | IIIUI | IIICI |
+   | c_quadratic_ineq_could | S4c | C | IIUII | IICII |
+   | c_must_value | S4c | A | CIIII | CIIII |
+   | c_props_necessarily | S4c | A | UUUUU | CIIII |
+   | c_props_true | S4c | C | UUUUU | IICII |
+   | c_props_may | S4c | B | UUUUU | ICIII |
+   | c_trap_two_could (IR koşul kaybetmiş) | S4c | – | UUUUU | UUUUU |
+   | c_trap_plain_reading ("could" kaybolmuş) | S4c | – | IUIII | IUIII |
+
+   Anahtar CORRECT 3/25 → **25/25** (yüksek iyi); yanlış şıkta ya da anahtarsız tuzakta CORRECT **2/145 → 0/145** (düşük iyi;
+   sert kapı). Tabandaki iki yanlış CORRECT, toplulaştırması kaybolmuş IR'ın tek değerli göründüğü tuzaklar: "değerlerin
+   toplamı" sorusunda hedef m1·m2 (çarpım −1 CORRECT) ve katlı kökte "köklerin toplamı" (x = 3 tek değer olarak CORRECT).
+   Anahtar INCORRECT (haksız ret) 2 → 0. Parametreli biçimle (b; `aggregate`/`option_property` + `question_en`) tablo şık
+   şık aynı. Yalnız parametreyle (`question_en` yok) üç biçimden birer öğe anahtar CORRECT; çelişen parametre (çarpım
+   yazılmış, toplam sorulmuş) ve bilinmeyen değer beş şık UNKNOWN. Öğe başına süre 0,1–1 s.
+   - İki ikinci tuzak sınıfı: iki şık ulaşılamaz (olamaz sorusu) → beş şık UNKNOWN: hiçbiri CORRECT değil, ulaşılabilir
+     üçü de UNKNOWN (desen çelişince yön okuması şüpheli; olumsuzluk ters okunduysa doğru anahtarı INCORRECT yapmamak için).
+     Olumsuzluğu kaybolmuş IR (`question_en` de "What is a + b?") eski yola düşer ve CORRECT vermez (z3 birden çok şık).
+   - Okuyucunun yanlış tetiklenmesi: depodaki arşivlenmiş çıkarımların (`llm_cache/`, Eylül, değerlendirme kümesi
+     soruları) 59 `question_en` metninde tetiklenen biçim **0/59** (düşük iyi; o sorular düz soru).
+   - Gerileme: evalset el IR'ı cevap-yalnız (`run_p1 --extraction hand`, 43 öğe, 215 şık) önce ve sonra C 43/43, yanlış şık
+     CORRECT 0/172; şık düzeyinde hüküm, bayrak, karar veren ve çekilen katman farkı **0/215**. Evalset 280
+     (`run_eval --no-adversarial`): kayıt düzeyinde süre ve iz dışında fark **0/280**; özet aynı (cevap düzeyi C 150 / I 84 /
+     U 4, çözüm düzeyi FP 1 = `tyt-prob-018`). El IR'larında `question_en` yok: değişmeyen sonuç beklenen, kanıt değil.
+6. *Testler (bulut, 4 vCPU, Lean'siz).* `tests/test_review_113.py` 112 test (kahin 34, sınav 34 × 2 biçim, okuyucu, parametre 3,
+   başka görev türü, eleme, sanity, katlı kök, bildirilmemiş sembol, sayma türü), 112 passed. Hedefli takımlar (`test_d4_d4j_kalan.py`,
+   `test_e07_mc_uniqueness_z3.py`, `test_evalset_integrity.py`, `test_p1*.py`, `test_review_10[3689]`, `_112`, `_113`):
+   944 passed; istem ve çıkarım dosyaları (`test_f3_*`, `test_llm_base_url`, `test_run_stage`, `test_staged_check`) +
+   `_113`: 405 passed. Tam takım madde 9'da.
+7. *Kod.* `src/mathverify/question_form.py` (yeni), `src/mathverify/certify/value_set.py` (yeni), `verifier._verify_layers`
+   (biçim okuma, önerme yolu, sanity geri çekme, modül seçimi), `verifier._option_is_statement`, `certify/__init__.py`
+   (kayıt), `fuse/rules.py` (`question_form_unread` anlam + pozitif engel, `repeated_root_multiplicity` anlam),
+   `extract/prompts.py` ve `llm/schemas.PARAM_DOC` (katman b).
+8. *Gerçek öğeler için tahmin (ölçülmedi; gerekçeli).*
+   - S4a: **büyük olasılıkla bugünkü IR ile çözülür, ama bilinmiyor.** Bildirilen `target_not_unique` / `ir_inconsistent`
+     hedefin parametrenin kendisi olduğunu ve seçeneklerin tek değer olmadığını söylüyor: bu, katman (a)'nın okuduğu biçim.
+     Koşul: `question_en` "product/sum of the (possible) values of m" ya da "values m can take" kalıbında olmalı ("product of
+     all m that …", "numbers" kalıpları okunmuyor → eski davranış, UNKNOWN) ve V'nin tamlığı (polinom koşul) kanıtlanmalı.
+     `ir_inconsistent` verilenlerin hiçbir çözümü olmadığı anlamına geliyorsa (IR koşulu yanlış yazmış), boş V UNKNOWN kalır
+     ve ücretli yeniden çıkarım gerekir.
+   - S4b: **bilinmiyor.** "Which of the following cannot be …" büyük olasılıkla okunur; ama beş şıkkın da karar alması gerekir:
+     tam sayı / polinom yapıda z3 karar verir, `sqrt`, trig, log içeren bir değer aralığında (sürekli bir fonksiyonun görüntüsü)
+     z3 çeviremez, tam V de yoktur → UNKNOWN. Bugünkü IR ile çözülme şansı yapıya bağlı.
+   - S4c: **büyük olasılıkla bugünkü IR ile çözülür.** Bildirilen desen (dört şık kanıtla INCORRECT, anahtar `target_not_unique`)
+     tam olarak "olabilir" okumasının istediği kanıtları zaten üretiyor: dört şık ulaşılamaz, anahtar z3'te `sat`. Koşul:
+     `question_en` could/can/may/possible kalıbında olmalı. "Which is true" ise must_hold okunur ve değer şıklarında desen
+     çelişir → beş şık UNKNOWN (yanlış karar değil, kapsam kaybı); "IR kısmen eksik" iki şıkkı ulaşılabilir yapıyorsa yine beş
+     şık UNKNOWN ve ücretli yeniden çıkarım gerekir.
+   - Bugün CORRECT olan 18 gerçek öğeden `question_en`'i bir biçim tetikleyenler yol değiştirir (ölçülmedi; arşiv çıkarımlarında
+     tetiklenme 0/59). Ayırıcı ölçüm: `065839b`'de `replay` (0 $), kayıtlı her şıkta `abstained` alanında
+     `intake.question_form` ya da `certify.value_set`.
+9. *Tam takım* (115 dosya, `-n 4`, dosya listesi alfabetik üçe bölündü; `1d87c71`'in ilk hâliyle): 3689 passed / 4 skipped /
+   **1 failed** (811 s); 1405 / 89 (56 s); 2559 / 8 (134 s); toplam 7653 passed / 101 skipped / 1 failed (atlamalar §112'deki
+   101'le aynı). Düşen `test_check_gates.py::test_the_real_tree_is_clean_except_waived_lines`: yeni test dosyasında
+   kullanılmayan iki içe aktarma (`itertools`, `math`; pyflakes). Kaldırıldı (ilk commit düzeltildi, ikincisi yeniden
+   uygulandı), `test_check_gates.py` + `test_review_113.py` yeniden: 118 passed.
+10. *Açık kalan.* (a) Gerçek 3 öğe `065839b`'de `replay` ile sahibinin makinesinde (0 $); katman (b) için ücretli yeniden
+    çıkarım ayrı karar. (b) Okuyucu yalnız İngilizce sabit kalıpları tanır; kaçan kalıp eski davranışa düşer (güvenli yön
+    UNKNOWN değilse tek değer yolu: olumsuzluk korumasının yakalamadığı bir kalıp tasarım, denenmedi; en ucuz çürütme gerçek
+    `question_en` metinlerinde okuyucunun çıktısı). (c) Sonsuz V üzerinde en büyük/en küçük (ekstremum) okunmuyor. (d) Önerme
+    şıkları yalnız z3 ya da cebir yolunun tam çözüm listesiyle karar alır; trig/log önermeler UNKNOWN. (e) Şık başına yeniden
+    hesaplama (öğe başına 5 kez aynı V) önbelleksiz; sentetikte öğe başına 1 s'nin altında.
