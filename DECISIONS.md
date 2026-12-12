@@ -1174,3 +1174,70 @@ Sorular ve IR'lar depo dışında; bu ortamda koşulmadı. Aşağıdaki her kara
    argümanı çıplak bilinmeyen ve bölgesi dört yarım periyottan birinin içindeyse; sin 2x'in işareti ya da
    (π, 3π/2)'de tan yoluyla elenen dallar sınırlı. (d) `solve_equation` türü ve verilensiz `evaluate` kapsam dışı.
    (e) Sertifika her şık için yeniden hesaplanır (önbellek yok); sentetik öğelerde öğe başına 0,2–2,2 s (5 şık).
+
+## §110 — Tekrar oynatmada beş `cache_miss`: kesilen yanıtlar hiç kaydedilmiyordu, kaçan çağrı adlandırılmıyordu (12 Aralık 2026; dal `replay109`, taban `58f7653`; uygulama Opus 5.5). Commit'lenmedi.
+
+1. *Belirti (bilgisayardaki koşunun kaydından).* `af39af6`'daki ücretli P1 koşusu (39 öğe, `anthropic_only`,
+   Opus 5.5 çıkarım, Fable 5.2 ikinci yargıç, 2 işçi, `--resume-cache`) aynı önbellek klasöründe
+   `MATHVERIFY_LLM_CACHE=replay` ile `58f7653`'te yeniden oynatıldı: 5 / 39 öğe `not_run` / `cache_miss` (düşük iyi).
+   Üçünün çıkarım çağrıları hiç kaydedilmemişti (çağrı başı ~0,41 $, 170–185 s; biri 0,034 $ / 11 s); ikisinin bütün
+   çağrıları kayıtlı görünüyordu.
+2. *Üç öğe: neden bulundu.* `llm/base.cacheable`, durma nedeni `max_tokens` / `refusal` / `error` olan ya da başka
+   modelin yanıtladığı yanıtı önbelleğe yazmaz; `replay` de kaydı olmayan çağrıyı oynatamaz. Çıkarım çağrısı
+   `max_tokens=20000`, Opus 5.5 çıktı fiyatı 20 $/M: 20000 × 20 / 10⁶ = 0,40 $ + birkaç bin girdi belirteci ≈ 0,41 $.
+   Yani 0,41 $'lık çağrılar tavana dayanmış yanıtlardır **[çıkarım: maliyet aritmetiği; o koşunun kaydı durma nedenini
+   tutmuyordu]**; 20000 belirteç / 170–185 s = 108–118 belirteç/s, akış hızıyla tutarlı. Uyarlamalı düşünme `effort=max`
+   ile düşünme belirteçleri de bu tavana sayılır, bu yüzden zor sorularda çıkarım cevap yazamadan kesiliyor
+   **[çıkarım]**. 0,034 $ / 11 s'lik çağrı tavana değmemiş (~1400 çıktı belirteci); ret ya da yedek modelin yanıtı olmalı,
+   ikisi de aynı kuralla yazılmaz **[çıkarım]**. Sahte SDK ile ölçüldü: gerçek `AnthropicClient` + `LLMCache`, 280
+   değerlendirme sorusu, yanıtlar isteğin saf işlevi; her çıkarım turu `max_tokens`'ta kesilen 72 / 72 öğe tekrar
+   oynatmada kaçtı, geri kalan 0 / 208 kaçmadı (37 tek tur, 119 doğrulama onarımı, 52 yargıç reddi onarımı). Yan bulgu
+   (ölçüldü): kesilen turdan sonra geri bildirim sabit ("not valid JSON") ve önceki IR yok, bu yüzden 1. ve 2. tur
+   **aynı isteği** gönderir; o üç öğede son çağrı birebir tekrar olarak ödendi **[çıkarım: aynı kod yolu]**.
+3. *İki öğe: kod içinde neden bulunamadı (ölçüldü), kalan adaylar (çıkarım).* Onarım istemi IR'ı, doğrulayıcının
+   (`validate_ir`, ayrıştırıcı) mesajlarını ve yargıçların bulgularını taşır; doğrulayıcının (verifier) çıktısını
+   taşımaz. `af39af6..58f7653` arasında `extract/`, `llm/`, `pipeline.py`, `normalize/`, `intake/`, `ir.py`, `router.py`,
+   `evalset/` değişmedi; `run_p1.py`'de yalnız sonuç kaydına `sandbox_failures` eklendi. Doğrulama `certify/algebra`,
+   `extremum`, `wordproblem`'i (değişenler) yüklüyor, bu yüzden ölçüldü: 280 sorunun el IR'ına 36 bozuk verili, 5 bozuk
+   parametre ve birim eklenmiş şık ile 11137 hatalı IR, 12151 doğrulayıcı mesajı; `af39af6` (PYTHONHASHSEED=11, ileri
+   sıra) ile `58f7653` (22, ters sıra) arasında mesaj, normalleştirilmiş IR ve işlenmiş IR farkı 0 / 11137. İki iş
+   parçacığı ve yanında doğrulayıcı koşarken de 0 fark (zayıf: yanda yalnız 1 doğrulama bitti). Uçtan uca: `af39af6`'da
+   kaydedilip `58f7653`'te (tohum 2, ters sıra) ve `af39af6`'da (tohum 3, 4 işçi) oynatılan 280 soruda kesilmeyen
+   öğelerde kaçış 0 / 208. Kalan adaylar, hiçbiri sınanamadı: (a) öğenin girdisi iki koşu arasında farklıydı (soru, şık,
+   sınav alanı, şekil açıklaması ya da `--with-figure-description`; iki sonuç dosyasının `config`'i karşılaştırılabilir);
+   (b) başka Python / SymPy sürümü: onarım istemi `SyntaxError` ve SymPy hata metinlerini taşıyor (ör. "invalid syntax
+   (<string>, line 1)"); (c) okunamayan kayıt: eski `get` bozuk JSON'da `replay`'de bile `None` döndürüp API'ye
+   gidiyordu. Hüküm: bilinmiyor; en ucuz ayırıcı test aşağıdaki 0 $'lık tekrar oynatma.
+4. *Düzeltme.* (i) `llm/cache.py`: `cacheable`'ın reddettiği yanıt artık `<key>.terminal.json` "uç kaydı" olarak
+   yazılır (`put_terminal`, `terminal_reason`); yalnız `replay` okur, yalnız aynı anahtarda normal kayıt yoksa, ve
+   `cache: terminal` diye işaretler. `auto` onu hiç okumaz (kesilmiş yanıt sonraki koşulara dondurulmaz; normal kayıt
+   varsa o yeğlenir). Başka bir isteğe asla yanıt verilmez. (ii) `replay`'de okunamayan kayıt `CacheMiss`'tir (API'ye
+   gidilmez). (iii) `CacheMiss` bir rapor taşır: anahtar, etiket, isteğin parça parmak izleri (`request_parts`), aynı
+   sağlayıcı/model/etiketteki en yakın kaydın hangi parçada ayrıldığı ve kullanıcı isteminde ilk farkın düştüğü şablon
+   başlığı (`### Question`, `Findings to fix:` ...); soru metni yazılmaz. (iv) `extract_ir` / `judge_roundtrip` kaçışa
+   tur, aşama, aile ve önceki turların özetini ekler; her tur ve yargıç kaydı `cache_key` ile `cache`
+   (hit / terminal / recorded / terminal_recorded / off) taşır. (v) `run_p1`: kayıtta `cache_miss` (B için
+   `cache_miss_b`), çıkarım özetinde `cache_calls` ve `round_stops`, ilerleme satırında tek satır `MISS round 1 extract
+   [anthropic]: nearest record differs in user (user prompt from 'Findings to fix:')`, `config.runtime` (Python, SymPy).
+   Anahtar yapısı, istemler ve `max_tokens` değişmedi: mevcut önbellek aynen oynatılır.
+5. *Testler.* `tests/test_replay_109.py` (10): iki turlu öğe (doğrulama onarımı ve yargıç reddi) iki koşuda 0 kaçışla ve
+   aynı anahtarlarla oynar; anahtarlar PYTHONHASHSEED 1 ve 4242'de aynı; değişen onarım istemi 1. turda `extract`
+   kaçışı olarak raporlanır, en yakın kayıt `user` / `Findings to fix:` der; değişen yargıç sistemi `roundtrip_judge`
+   kaçışıdır; kesilen yanıt aynı retle (`extraction_failed`, 3 tur) oynar ve `auto` yeniden sorar; başka model
+   yanıtı uç kayıttır; okunamayan kayıt API çağrısı değil kaçıştır; `run_item` kaçan turu ve ilerleme satırını yazar.
+   Mutasyon: `put_terminal` boşa çıkarılınca iki uç kayıt testi düşüyor. İlgili takım (`test_p1`, `test_p1_reasons`,
+   `test_check_gates`, `test_f3_*`, `test_family_profile`, `test_llm_base_url`, `test_meta_*`, `test_parca2_fonksiyon_alani`,
+   `test_review_108`, `test_staged_check`, `test_teyit_turu`, yeni dosya; `-n 4`): **551 passed / 0 failed** (52 s).
+   Düzeltmeyle sahte SDK deneyi: aynı 280 soru kaydedilip oynatıldı, kaçış 0 / 280, sonuç farkı 0 / 280, 68 uç kaydı.
+6. *Bilgisayarda yapılacak (ücretli adım ayrı onay ister).* (a) 0 $: bu dalla aynı önbellek klasöründe
+   `MATHVERIFY_LLM_CACHE=replay` ve `--ids <beş öğe>`; iki öğe için `cache_miss` kaçan turu ve farkın yerini söyler.
+   `### Question` / `Level hint:` farkı girdi ya da bayrak demektir (düzeltilir, yeniden 0 $); `Findings to fix:` farkı
+   sürüm demektir (eski ortamda 0 $); "no record with this model and tag" model değişkenidir. (b) Ücretli: kesilen üç
+   öğenin hiçbir kaydı yok, yeniden çıkarım şart: kesilirlerse öğe başı 3 çağrı × ~0,41 $ ≈ 1,23 $, üçü ≈ 3,7 $ (9 çağrı);
+   bundan sonra uç kayıtlar yazılır ve tekrar oynatma aynı reddi verir. İki öğe kod dışı nedenle kaçtıysa ve düzeltilemezse
+   `--resume-cache` ile yalnız kaçan turdan sonraki çağrılar ödenir (öğe başı 1–3 çağrı).
+7. *Açık.* (i) `max_tokens=20000` `effort=max` ile zor sorularda kesiyor; üç öğenin "çıkarım başarısız"ı okuma hatası
+   değil bütçe kesilmesi **[çıkarım]**. Tavanı yükseltmek bütün çıkarım anahtarlarını değiştirir (mevcut önbellek o
+   istekleri artık karşılamaz); ayrı karar ister. (ii) Kesilen tur için ayrı neden (`extraction_truncated`) ve ölçüm dışı
+   sayılması paydaları değiştirir; tasarım, denenmedi. (iii) Kesilen turdan sonra aynı isteği yeniden göndermek yerine
+   döngüyü durdurmak 0,41 $ kazandırır ama model deterministik olmadığından tekrar bazen başarabilir; denenmedi.

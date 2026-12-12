@@ -19,7 +19,7 @@ from typing import Any
 
 from ..intake.structured import load_problem_ir, SchemaError
 from ..ir import LeakageError
-from ..llm import LLMError, client_for_role, judge_families as default_judge_families
+from ..llm import LLMError, CacheMiss, client_for_role, judge_families as default_judge_families
 from ..llm.schemas import IR_SCHEMA, ir_from_llm
 from ..normalize.parse import build_namespace, parse_relation, parse_expr_str, parse_answer
 from .prompts import exemplar_block, extraction_user_prompt, extraction_system_blocks
@@ -137,6 +137,28 @@ def validate_ir(ir: dict[str, Any]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------- extraction
+def _cache_fields(r) -> dict[str, Any]:
+    """Which cache record a call used (§110): its key, and hit / terminal (a replayed refused or cut response) /
+    recorded / terminal_recorded / off. Absent for a client without a cache (scripted clients)."""
+    meta = getattr(r, "meta", None) or {}
+    return {k: meta[m] for k, m in (("cache_key", "cache_key"), ("cache", "cache")) if meta.get(m) is not None}
+
+
+def _rounds_digest(rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the rounds before a replay miss did, without prompt or IR text: stop reason, cache use, why the round did
+    not end the loop."""
+    out = []
+    for r in rounds:
+        d = {k: r[k] for k in ("round", "stop", "cached", "cache", "cache_key", "error") if k in r}
+        if r.get("validation_errors"):
+            d["validation_errors"] = len(r["validation_errors"])
+        if "roundtrip" in r:
+            d["judges"] = {f: {k: j.get(k) for k in ("score", "cache", "cache_key") if j.get(k) is not None}
+                           for f, j in (r["roundtrip"].get("judges") or {}).items()}
+        out.append(d)
+    return out
+
+
 def extract_ir(question_tr: str, options: dict[str, str] | None = None, level_hint: str | None = None, *,
                client=None, exemplar_ids: list[str] | None = None, exclude_ids: list[str] | None = None,
                max_repairs: int = 2, effort: str = "max", judge_families: tuple[str, ...] | None = None,
@@ -159,6 +181,10 @@ def extract_ir(question_tr: str, options: dict[str, str] | None = None, level_hi
         try:
             r = client.complete(system, user, schema=IR_SCHEMA, effort=effort, max_tokens=20000,
                                 tag="ir_extract")
+        except CacheMiss as e:
+            # a replay miss names the round and stage it happened in, and what the earlier rounds did (§110)
+            raise e.annotate(round=rnd, stage="extract", family=getattr(client, "family", None),
+                             rounds_before=_rounds_digest(res.rounds))
         except LLMError as e:
             # A fatal (credit/auth) failure is NOT caught here: LLMFatalError is not an
             # LLMError, so it propagates to the harness, which stops the sweep. What is left
@@ -172,6 +198,7 @@ def extract_ir(question_tr: str, options: dict[str, str] | None = None, level_hi
         res.calls += 1
         res.cost_usd += r.cost_usd
         round_rec.update({"stop": r.stop_reason, "cached": r.cached, "cost_usd": round(r.cost_usd, 4)})
+        round_rec.update(_cache_fields(r))
         if r.stop_reason == "refusal" or r.parsed is None:
             round_rec["error"] = "no_json" if r.stop_reason != "refusal" else "refusal"
             res.rounds.append(round_rec)
@@ -197,7 +224,11 @@ def extract_ir(question_tr: str, options: dict[str, str] | None = None, level_hi
             res.rounds.append(round_rec)
             res.ir, res.accepted, res.reason = ir, True, "validated_no_roundtrip"
             break
-        audit = judge_roundtrip(question_tr, options, ir, families=judge_families)
+        try:
+            audit = judge_roundtrip(question_tr, options, ir, families=judge_families)
+        except CacheMiss as e:
+            raise e.annotate(round=rnd, stage="roundtrip_judge",
+                             rounds_before=_rounds_digest(res.rounds + [round_rec]))
         res.calls += audit["calls"]
         res.cost_usd += audit["cost_usd"]
         round_rec["roundtrip"] = {k: v for k, v in audit.items() if k != "calls"}

@@ -434,7 +434,16 @@ def run_config(args) -> dict[str, Any]:
     return {"extraction": args.extraction, "second_extraction": bool(args.second_extraction),
             "second_family": args.second_family if args.second_extraction else None,
             "with_figure_description": bool(args.with_figure_description),
-            "family_profile": family_profile(), "models": _models(), "commit": _commit()}
+            "family_profile": family_profile(), "models": _models(), "commit": _commit(),
+            "runtime": _runtime()}
+
+
+def _runtime() -> dict[str, str]:
+    """Interpreter and library versions: a repair prompt carries the parser's error texts (Python's SyntaxError, SymPy
+    messages), so a replay under other versions can ask another question (DECISIONS §110)."""
+    import platform
+    import sympy
+    return {"python": platform.python_version(), "sympy": sympy.__version__}
 
 
 def _commit() -> str | None:
@@ -687,7 +696,23 @@ def extraction_summary(ex: dict[str, Any], ms: float) -> dict[str, Any]:
             "judge_scores": {f: j.get("score") for f, j in (last.get("judges") or {}).items()},
             "task_kind": ((ir or {}).get("task") or {}).get("kind"), "answer_shape": (ir or {}).get("answer_shape"),
             "ir_options": sorted(((ir or {}).get("options") or {}).keys()), "cost_usd": round(ex.get("cost_usd", 0.0), 4),
-            "calls": ex.get("calls", 0), "ms": round(ms), "ir": ir}
+            "calls": ex.get("calls", 0), "ms": round(ms), "ir": ir,
+            "round_stops": [r.get("stop") for r in rounds], "cache_calls": cache_calls(rounds)}
+
+
+def cache_calls(rounds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every LLM call of an extraction in order, with the cache key it used and how the cache answered (hit, terminal,
+    recorded, terminal_recorded, off): a later replay that misses names the same round and stage, and the key shows
+    whether the request changed (DECISIONS §110). Keys are hashes; no prompt text."""
+    out: list[dict[str, Any]] = []
+    for r in rounds:
+        if "stop" in r or "cache_key" in r:
+            out.append({"round": r.get("round"), "stage": "extract", "stop": r.get("stop"),
+                        "key": r.get("cache_key"), "cache": r.get("cache")})
+        for fam, j in ((r.get("roundtrip") or {}).get("judges") or {}).items():
+            out.append({"round": r.get("round"), "stage": "roundtrip_judge", "family": fam,
+                        "key": j.get("cache_key"), "cache": j.get("cache")})
+    return out
 
 
 # Verifier infrastructure, not a verdict (C4): the sandbox did not run the computation (`sandbox_unavailable`), a CAS
@@ -831,8 +856,9 @@ def run_item(item: dict[str, Any], args) -> dict[str, Any]:
                     rec.update(status="not_measured", status_reason="verifier_infrastructure", infra=infra)
                     return rec
             rec["status"] = "measured"
-        except CacheMiss:
-            rec.update(status="not_run", status_reason="cache_miss")
+        except CacheMiss as e:
+            # which call missed: round, stage, family, key, request part fingerprints, nearest cached request (§110)
+            rec.update(status="not_run", status_reason="cache_miss", cache_miss=e.report())
             rec.pop("extraction", None)
             return rec
         except BudgetExhausted as e:
@@ -865,8 +891,9 @@ def run_item(item: dict[str, Any], args) -> dict[str, Any]:
                             if infra_b:
                                 rec["second_not_measured"] = "verifier_infrastructure"
                                 rec["infra_b"] = infra_b
-            except CacheMiss:
+            except CacheMiss as e:
                 rec["second_not_measured"] = "cache_miss"
+                rec["cache_miss_b"] = e.report()
             except BudgetExhausted as e:
                 rec["second_not_measured"] = "budget_stop"
                 rec["budget"] = str(e)[:300]
@@ -935,7 +962,22 @@ def progress_line(rec: dict[str, Any]) -> dict[str, Any]:
             "accepted": ex.get("accepted"), "reason_class": ex.get("reason_class"), "task_kind": ex.get("task_kind"),
             "rounds": ex.get("rounds"), "key_verdict": o.get("key_verdict"), "other_correct": o.get("other_correct"),
             "fresh_usd_a": (rec.get("cost") or {}).get("fresh_usd_a"),
-            "fresh_usd_b": (rec.get("cost") or {}).get("fresh_usd_b"), "ms": rec.get("ms")}
+            "fresh_usd_b": (rec.get("cost") or {}).get("fresh_usd_b"), "ms": rec.get("ms"),
+            **({"cache_miss": miss_line(rec["cache_miss"])} if rec.get("cache_miss") else {})}
+
+
+def miss_line(m: dict[str, Any]) -> str:
+    """One line for a replay miss: where it happened and which part of the request differs from the nearest record."""
+    near = m.get("nearest") or {}
+    where = f"round {m.get('round')} {m.get('stage') or m.get('tag')}" + (f" [{m['family']}]" if m.get("family") else "")
+    if m.get("unreadable_record"):
+        return where + ": record unreadable"
+    if not near.get("key"):
+        return where + f": no record with this model and tag ({near.get('scanned', 0)} scanned)"
+    diff = ",".join(near.get("differs_in") or []) or "nothing (?)"
+    sect = (near.get("user") or {}).get("section")
+    return where + f": nearest record differs in {diff}" + (f" (user prompt from '{sect}')" if sect else "") \
+        + (" [terminal]" if near.get("terminal") else "")
 
 
 # ------------------------------------------------------------------------------------------------ main
@@ -1160,7 +1202,8 @@ def main(argv=None):
                 print(f"[{k}/{len(items)}] {rec['id']:<22} {pl['status']:<12} ir={pl['accepted']}/{pl['reason_class']} "
                       f"tür={pl['task_kind']} anahtar={pl['key_verdict']} öteki_CORRECT={pl['other_correct']} "
                       f"${pl['fresh_usd_a'] or 0:.3f}+${pl['fresh_usd_b'] or 0:.3f} (toplam ${spent:.2f}) "
-                      f"{(rec.get('ms') or 0) / 1000:.0f}s" + (f" ERR {rec['error']}" if rec.get("error") else ""),
+                      f"{(rec.get('ms') or 0) / 1000:.0f}s" + (f" ERR {rec['error']}" if rec.get("error") else "")
+                      + (f" MISS {pl['cache_miss']}" if pl.get("cache_miss") else ""),
                       flush=True)
     finally:
         if prev_overrides is not None:

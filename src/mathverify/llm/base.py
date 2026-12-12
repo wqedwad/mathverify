@@ -13,7 +13,7 @@ from typing import Any, Protocol
 
 __all__ = ["LLMResponse", "LLMClient", "LLMError", "LLMFatalError", "LLMCreditError", "LLMAuthError",
            "extract_json", "PRICING", "cost_usd", "SpendLedger", "LEDGER", "cacheable", "canonical_model",
-           "same_model", "MEASUREMENT_MODELS", "LedgerScope"]
+           "same_model", "MEASUREMENT_MODELS", "LedgerScope", "uncacheable_reason"]
 
 
 class LLMError(RuntimeError):
@@ -257,3 +257,12 @@ def cacheable(resp: "LLMResponse", requested_model: str) -> bool:
     names the requested model, so a later run would silently replay another model's answer."""
     return resp.stop_reason not in _UNCACHEABLE_STOPS and same_model(resp.model, requested_model)
 
+
+def uncacheable_reason(resp: "LLMResponse", requested_model: str) -> str | None:
+    """Why `cacheable` refuses a fresh response (its stop reason, or `served_model_mismatch`); None when it may be
+    cached. A refused response is kept as a terminal record (llm/cache.py), which only a replay reads."""
+    if resp.stop_reason in _UNCACHEABLE_STOPS:
+        return str(resp.stop_reason)
+    if not same_model(resp.model, requested_model):
+        return "served_model_mismatch"
+    return None

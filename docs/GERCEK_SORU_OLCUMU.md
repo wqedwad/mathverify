@@ -263,7 +263,9 @@ Sentetik 280 öğe gerçek soru gibi okunabilir (soru başına bir öğe, el IR'
 
 `hand` el IR'ını kullanır (metrik kodunun ve doğrulayıcının tabanı, okuma ölçümü değil). `archive` bitmiş bir run_f3
 koşusunun çıkardığı IR'ları okur. `live` ile `MATHVERIFY_LLM_CACHE=replay` önbelleği yalnız tekrar oynatır; kaydı olmayan
-soru "koşmadı" sayılır, hata değil.
+soru "koşmadı" sayılır, hata değil. Kayıt `cache_miss` alanında hangi turun hangi çağrısının kaçtığını ve önbellekteki en
+yakın isteğin hangi parçada ayrıldığını yazar (soru metni yazmaz); `max_tokens`'ta kesilen, reddedilen ya da başka modelin
+yanıtladığı çağrılar ayrı "uç kayıt" olarak saklanır ve yalnız `replay` onları oynatır (DECISIONS §110).
 
 ## 5. Kararlar ve paydalar
 

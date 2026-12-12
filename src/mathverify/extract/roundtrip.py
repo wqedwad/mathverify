@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..llm import get_client, judge_families, LLMError
+from ..llm import get_client, judge_families, LLMError, CacheMiss
 from ..llm.schemas import JUDGE_SCHEMA
 from .prompts import JUDGE_SYSTEM
 
@@ -130,13 +130,18 @@ def judge_roundtrip(question_tr: str, options: dict[str, str] | None, ir: dict[s
     scores = []
     for fam in families:
         try:
-            r = get_client(fam).complete(JUDGE_SYSTEM, user, schema=JUDGE_SCHEMA, effort=effort, max_tokens=4000,
-                                         tag="roundtrip_judge")
+            try:
+                r = get_client(fam).complete(JUDGE_SYSTEM, user, schema=JUDGE_SCHEMA, effort=effort, max_tokens=4000,
+                                             tag="roundtrip_judge")
+            except CacheMiss as e:
+                raise e.annotate(family=fam, judges_before=list(out["judges"]))
             out["calls"] += 1
+            meta = getattr(r, "meta", None) or {}
+            cache_fields = {k: meta[k] for k in ("cache_key", "cache") if meta.get(k) is not None}
             out["cost_usd"] += r.cost_usd
             j = r.parsed if isinstance(r.parsed, dict) else None
             if j is None:
-                out["judges"][fam] = {"score": None, "error": f"no_json (stop={r.stop_reason})"}
+                out["judges"][fam] = {"score": None, "error": f"no_json (stop={r.stop_reason})", **cache_fields}
                 continue
             score = j.get("score")
             try:
@@ -145,7 +150,7 @@ def judge_roundtrip(question_tr: str, options: dict[str, str] | None, ir: dict[s
                 score = None
             out["judges"][fam] = {"score": score, "faithful": bool(j.get("faithful")),
                                   "discrepancies": list(j.get("discrepancies") or []), "notes": j.get("notes", ""),
-                                  "model": r.model, "cached": r.cached}
+                                  "model": r.model, "cached": r.cached, **cache_fields}
             scores.append(score)
         except LLMError as e:
             # Marked apart from a reply without JSON: an API failure says nothing about the IR, so the

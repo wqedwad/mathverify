@@ -14,7 +14,7 @@ import os
 import time
 from typing import Any
 
-from .base import LEDGER, cacheable, same_model, LLMResponse, LLMError, LLMCreditError, LLMAuthError, extract_json, cost_usd
+from .base import LEDGER, uncacheable_reason, same_model, LLMResponse, LLMError, LLMCreditError, LLMAuthError, extract_json, cost_usd
 from .cache import LLMCache, default_cache
 
 __all__ = ["AnthropicClient", "DEFAULT_BASE_URL", "resolve_base_url"]
@@ -90,11 +90,13 @@ class AnthropicClient:
                  max_tokens: int = 16000, tag: str = "") -> LLMResponse:
         req = self._request(system, user, schema, effort, max_tokens)
         key = self.cache.key(self.provider, self.model, req)
-        rec = self.cache.get(key)
+        rec = self.cache.get(key, provider=self.provider, model=self.model, request=req, tag=tag)
         t0 = time.perf_counter()
         if rec is not None:
             resp = LLMResponse(**{k: v for k, v in rec["response"].items() if k in LLMResponse.__dataclass_fields__})
             resp.cached = True
+            # which record answered (DECISIONS §110): a terminal one reproduces a refused/cut response of the run
+            resp.meta = dict(resp.meta or {}, cache_key=key, cache="terminal" if rec.get("terminal") else "hit")
             resp.latency_ms = (time.perf_counter() - t0) * 1000
             if schema is not None and resp.parsed is None and resp.text:
                 try:
@@ -148,7 +150,13 @@ class AnthropicClient:
         LEDGER.add(resp, self.model)
         if not same_model(resp.model, self.model):
             resp.meta["served_model_mismatch"] = True
-        if cacheable(resp, self.model):
-            self.cache.put(key, {"provider": self.provider, "model": self.model, "tag": tag, "request": req,
-                                 "response": {k: getattr(resp, k) for k in LLMResponse.__dataclass_fields__ if k != "cached"}})
+        why = uncacheable_reason(resp, self.model)
+        resp.meta["cache_key"] = key
+        resp.meta["cache"] = "off" if self.cache.mode == "off" else ("terminal_recorded" if why else "recorded")
+        record = {"provider": self.provider, "model": self.model, "tag": tag, "request": req,
+                  "response": {k: getattr(resp, k) for k in LLMResponse.__dataclass_fields__ if k != "cached"}}
+        if why is None:
+            self.cache.put(key, record)
+        else:
+            self.cache.put_terminal(key, record, why)
         return resp
