@@ -1066,7 +1066,7 @@ karar verdiği söylenir.
    (atlamaların hepsi Lean'siz ortamın ve isteğe bağlı verinin, §106'daki 101 ile aynı sayı). İlk iki parça
    `test_parca4` değişikliğinden önce koştu; o dosya üçüncü parçada.
 
-## §109 — Çözüm kümesi tam listelenmeden hedefin tek değerini kanıtlayan sertifika (12 Aralık 2026; dal `fix109`, taban `58f7653`; uygulama Opus 5.5). Commit'lenmedi.
+## §109 — Çözüm kümesi tam listelenmeden hedefin tek değerini kanıtlayan sertifika (12 Aralık 2026; dal `fix109`, taban `58f7653`; uygulama Opus 5.5).
 
 Kaynak: §108 sonrası ÖSYM ölçümü (34 öğe, kapsam 18/34, yanlış şıkların 128'inde 0 yanlış onay). Kalan UNKNOWN'ların en
 büyük öbeği 5 öğe: hepsi verilenli `evaluate`; `certify.algebra` `solution_set_not_proved_complete` ile çekiliyor
@@ -1175,7 +1175,7 @@ Sorular ve IR'lar depo dışında; bu ortamda koşulmadı. Aşağıdaki her kara
    (π, 3π/2)'de tan yoluyla elenen dallar sınırlı. (d) `solve_equation` türü ve verilensiz `evaluate` kapsam dışı.
    (e) Sertifika her şık için yeniden hesaplanır (önbellek yok); sentetik öğelerde öğe başına 0,2–2,2 s (5 şık).
 
-## §110 — Tekrar oynatmada beş `cache_miss`: kesilen yanıtlar hiç kaydedilmiyordu, kaçan çağrı adlandırılmıyordu (12 Aralık 2026; dal `replay109`, taban `58f7653`; uygulama Opus 5.5). Commit'lenmedi.
+## §110 — Tekrar oynatmada beş `cache_miss`: kesilen yanıtlar hiç kaydedilmiyordu, kaçan çağrı adlandırılmıyordu (12 Aralık 2026; dal `replay109`, taban `58f7653`; uygulama Opus 5.5).
 
 1. *Belirti (bilgisayardaki koşunun kaydından).* `af39af6`'daki ücretli P1 koşusu (39 öğe, `anthropic_only`,
    Opus 5.5 çıkarım, Fable 5.2 ikinci yargıç, 2 işçi, `--resume-cache`) aynı önbellek klasöründe

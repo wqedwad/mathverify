@@ -41,7 +41,10 @@ C 15/34, q 0/29, yanlış şık CORRECT 0/116. Düşük kapsam eşikten değil y
 Değerlendirme kümesi gerçek sınavdan kolay (el IR'ıyla C 43/43); kapsam iddiası gerçek örneklemden alıntılanır. Sonuç dosyası artık her UNKNOWN'ın
 gerekçesini (`abstained`, `where`, `sandbox_failures`) yazar (§107). §108: demet hedefli `evaluate` ve iki değişkenli `extremum` çökmeleri giderildi
 (bileşen bileşen ve tek doğrusal kısıtla yerine koyma), z3 köprüsü sınırlı tamsayı değişkenli `factorial`/`binomial`/`gcd`/`lcm` ve polinom
-integrali okuyor; π, sembolik log/exp/cos açık. Gerçek öğelerdeki etkisi kayıtlı okumalarla (`MATHVERIFY_LLM_CACHE=replay`) ölçülecek.
+integrali okuyor; π, sembolik log/exp/cos açık. Kayıtlı okumalarla (`replay`, 0 $) 58f7653'te kapsam 15/34 → 18/34, yanlış onay 0/128.
+§109: `certify/target_value.py` çözüm kümesi tamlığı gerekmeden hedefin tek değerini kanıtlar (tam yeniden yazım, kesin tanıkla varlık, radikal üyeliği
+ya da eliminasyonla teklik); yalnız algebra çekildiğinde çalışır. §110: kesilen yanıtlar işaretli terminal kaydı olarak önbellekte, `cache_miss` turu ve
+ayrılan parçayı adlandırır. Örneklemin 34 sorusu artık geliştirme kümesi: kapsam kazancı kullanılmamış ÖSYM öğelerinde ayrıca ölçülür.
 
 **10 Aralık dalı (`claude/mathverify-v20a-ve-f3f4`, DECISIONS §95).** V20 (a)'nın beş yanlış onayı ve kilometre taşı panelinin aynı sınıflarda bulduğu
 yenileri kapandı (süreksiz fonksiyonda ekstremum, kuşku sözcükleri, radyan/derece, tanım kümesi öneki, arg); süreklilik listeleri tek modülde
